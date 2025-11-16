@@ -1,0 +1,43 @@
+import type { TaskDefinition } from "../types.js";
+
+export const TEST_WRITING_TASKS: TaskDefinition[] = [
+  {
+    id: "tiny-ts-app:test-formatDate",
+    repoId: "tiny-ts-app",
+    category: "test-writing",
+    difficulty: "medium",
+    prompt: `Write comprehensive tests for the formatDate function in src/utils.ts.
+
+The tests should cover:
+- Default formatting (date only, YYYY-MM-DD format)
+- The includeTime option (should append HH:MM)
+- The relative option (should return "X days ago", "X hours ago", etc.)
+- Edge cases like "just now" for very recent dates
+
+Add the tests to the existing test file at src/__tests__/utils.test.ts, following the existing test patterns.
+
+Make sure all tests pass.`,
+    evaluators: [
+      {
+        type: "content-match",
+        params: {
+          path: "src/__tests__/utils.test.ts",
+          pattern: "formatDate",
+          shouldMatch: true,
+          description: "Tests for formatDate exist",
+        },
+        description: "Tests for formatDate exist",
+      },
+      {
+        type: "test-pass",
+        params: { command: "npx vitest run" },
+        description: "All tests pass",
+      },
+      {
+        type: "typecheck",
+        params: { command: "npx tsc --noEmit" },
+        description: "Project type-checks cleanly",
+      },
+    ],
+  },
+];

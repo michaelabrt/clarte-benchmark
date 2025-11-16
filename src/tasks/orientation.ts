@@ -1,0 +1,55 @@
+import type { TaskDefinition } from "../types.js";
+
+export const ORIENTATION_TASKS: TaskDefinition[] = [
+  {
+    id: "tiny-ts-app:orientation",
+    repoId: "tiny-ts-app",
+    category: "orientation",
+    difficulty: "easy",
+    prompt: `Explore this codebase and answer the following questions:
+
+1. What testing framework does this project use?
+2. Where are the test files located?
+3. What are the main source files and what does each one do?
+4. What is the project's module system (CommonJS or ESM)?
+
+Write your answers to a file called ANSWERS.md in the project root.`,
+    evaluators: [
+      {
+        type: "file-exists",
+        params: { path: "ANSWERS.md" },
+        description: "ANSWERS.md was created",
+      },
+      {
+        type: "content-match",
+        params: {
+          path: "ANSWERS.md",
+          pattern: "vitest|Vitest",
+          shouldMatch: true,
+          description: "Identifies Vitest as the testing framework",
+        },
+        description: "Identifies Vitest as the testing framework",
+      },
+      {
+        type: "content-match",
+        params: {
+          path: "ANSWERS.md",
+          pattern: "__tests__|tests",
+          shouldMatch: true,
+          description: "Identifies test file location",
+        },
+        description: "Identifies test file location",
+      },
+      {
+        type: "content-match",
+        params: {
+          path: "ANSWERS.md",
+          pattern: "does not|doesn't.*vitest",
+          shouldMatch: false,
+          description: "Does not incorrectly deny Vitest usage",
+        },
+        description: "Does not incorrectly deny Vitest usage",
+      },
+    ],
+  },
+];

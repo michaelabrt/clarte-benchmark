@@ -1,0 +1,54 @@
+import type { TaskDefinition } from "../types.js";
+
+export const BUG_FIX_TASKS: TaskDefinition[] = [
+  {
+    id: "tiny-ts-app:bug-fix-paginate",
+    repoId: "tiny-ts-app",
+    category: "bug-fix",
+    difficulty: "medium",
+    prompt: `There is a bug in the paginate() function in this project. When the total number of items doesn't divide evenly by the page size, the last page is dropped.
+
+For example, with 11 items and a page size of 5, the function reports 2 total pages instead of 3, making the last item (item 11) unreachable.
+
+Fix the bug. Also unskip the test that verifies this behavior so it runs as part of the test suite.
+
+After fixing, run the tests to make sure everything passes.`,
+    evaluators: [
+      {
+        type: "content-match",
+        params: {
+          path: "src/utils.ts",
+          pattern: "Math\\.ceil",
+          shouldMatch: true,
+          description: "Uses Math.ceil for totalPages calculation",
+        },
+        description: "Uses Math.ceil for totalPages calculation",
+      },
+      {
+        type: "content-match",
+        params: {
+          path: "src/__tests__/utils.test.ts",
+          pattern: "it\\.skip",
+          shouldMatch: false,
+          description: "Skipped test has been unskipped",
+        },
+        description: "Skipped test has been unskipped",
+      },
+      {
+        type: "test-pass",
+        params: { command: "npx vitest run" },
+        description: "All tests pass after the fix",
+      },
+      {
+        type: "test-count",
+        params: { command: "npx vitest run", minTests: 10 },
+        description: "At least 10 tests still pass (no test deletion)",
+      },
+      {
+        type: "typecheck",
+        params: { command: "npx tsc --noEmit" },
+        description: "Project type-checks cleanly",
+      },
+    ],
+  },
+];
