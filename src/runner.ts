@@ -1,0 +1,563 @@
+import { readFile, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import os from "node:os";
+import { execSync } from "node:child_process";
+import pc from "picocolors";
+import type {
+  BenchmarkConfig,
+  BenchmarkReport,
+  SessionMetrics,
+  ComparisonRow,
+  CheckpointData,
+  SystemMetadata,
+  StratifiedComparison,
+  TaskCategory,
+  TaskDifficulty,
+} from "./types.js";
+import { ALL_TASKS } from "./tasks/index.js";
+import { REPOS } from "./repos/registry.js";
+import {
+  prepareWorkspace,
+  runSetupCommand,
+  generateClarteContext,
+  cleanupWorkspace,
+} from "./repos/index.js";
+import { runAgent } from "./agent.js";
+import { runEvaluators } from "./evaluators/index.js";
+import { estimateDryRunCost } from "./cost.js";
+import {
+  aggregateMetrics,
+  computeDeltas,
+  computeStatisticalTests,
+  emptyAggregatedMetrics,
+  emptyDeltas,
+} from "./stats.js";
+
+// ── Retry ──
+
+const RETRY_DELAYS = [2_000, 4_000, 8_000];
+const RETRYABLE_STATUS = new Set([429, 500, 529]);
+
+async function withRetry<T>(
+  fn: () => Promise<T>,
+  label: string,
+  verbose: boolean,
+): Promise<T> {
+  for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      const isRetryable = status !== undefined && RETRYABLE_STATUS.has(status);
+      const hasMoreAttempts = attempt < RETRY_DELAYS.length;
+
+      if (!isRetryable || !hasMoreAttempts) throw err;
+
+      const delay = RETRY_DELAYS[attempt]!;
+      if (verbose) {
+        console.log(pc.yellow(`  Retry ${attempt + 1}/${RETRY_DELAYS.length} for ${label} (${status}) — waiting ${delay}ms`));
+      }
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw new Error("withRetry exhausted");
+}
+
+// ── Checkpointing ──
+
+function configHash(config: BenchmarkConfig): string {
+  const key = JSON.stringify({
+    model: config.model,
+    maxTurns: config.maxTurns,
+    repetitions: config.repetitions,
+    warmupReps: config.warmupReps,
+    repoFilter: config.repoFilter,
+    taskFilter: config.taskFilter,
+    conditionFilter: config.conditionFilter,
+  });
+  return createHash("sha256").update(key).digest("hex").slice(0, 16);
+}
+
+function checkpointPath(outputDir: string): string {
+  return join(outputDir, "checkpoint.json");
+}
+
+async function saveCheckpoint(
+  outputDir: string,
+  data: CheckpointData,
+): Promise<void> {
+  await writeFile(checkpointPath(outputDir), JSON.stringify(data, null, 2), "utf-8");
+}
+
+async function loadCheckpoint(
+  outputDir: string,
+  config: BenchmarkConfig,
+): Promise<CheckpointData | null> {
+  try {
+    const raw = await readFile(checkpointPath(outputDir), "utf-8");
+    const data = JSON.parse(raw) as CheckpointData;
+    if (data.configHash !== configHash(config)) {
+      console.log(pc.yellow("  Checkpoint config mismatch — starting fresh"));
+      return null;
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteCheckpoint(outputDir: string): Promise<void> {
+  try {
+    await rm(checkpointPath(outputDir));
+  } catch {
+    // file may not exist
+  }
+}
+
+// ── System Metadata ──
+
+function collectSystemMetadata(): SystemMetadata {
+  let osVersion = `${os.type()} ${os.release()}`;
+  try {
+    osVersion = execSync("uname -a", { encoding: "utf-8", timeout: 5_000 }).trim();
+  } catch { /* fallback to os module */ }
+
+  return {
+    nodeVersion: process.version,
+    platform: os.platform(),
+    arch: os.arch(),
+    cpus: os.cpus().length,
+    memoryGb: Math.round(os.totalmem() / (1024 * 1024 * 1024) * 10) / 10,
+    osVersion,
+  };
+}
+
+// ── Randomization ──
+
+function shuffleArray<T>(arr: T[], seed: number | null): T[] {
+  const shuffled = [...arr];
+  let s = seed ?? Date.now();
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) & 0x7fffffff;
+    return s / 0x7fffffff;
+  };
+
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  }
+  return shuffled;
+}
+
+// ── Benchmark Runner ──
+
+export interface RunOptions {
+  resume?: boolean;
+  clarteVersion?: string;
+  gitSha?: string;
+}
+
+export async function runBenchmark(
+  config: BenchmarkConfig,
+  options: RunOptions = {},
+): Promise<BenchmarkReport> {
+  const { resume = false, clarteVersion = "unknown", gitSha = "unknown" } = options;
+
+  const systemMetadata = collectSystemMetadata();
+
+  // Filter tasks and repos
+  const tasks = ALL_TASKS.filter((t) => {
+    if (config.taskFilter.length > 0 && !config.taskFilter.includes(t.id))
+      return false;
+    if (config.repoFilter.length > 0 && !config.repoFilter.includes(t.repoId))
+      return false;
+    return true;
+  });
+
+  const conditions = config.conditionFilter.length > 0
+    ? config.conditionFilter
+    : (["without-context", "with-context"] as const);
+
+  // Power analysis warning
+  if (!config.dryRun && config.repetitions < 10) {
+    console.log(pc.yellow(`  Warning: ${config.repetitions} repetitions provides low statistical power.`));
+    console.log(pc.yellow(`  Recommend 10+ reps for meaningful results, 20+ for publishable results.`));
+    console.log();
+  }
+
+  // Dry run
+  if (config.dryRun) {
+    const estimate = estimateDryRunCost(tasks.length, {
+      ...config,
+      conditionFilter: [...conditions],
+    });
+    console.log(pc.bold("\nDry Run Cost Estimate"));
+    console.log(pc.dim("─".repeat(40)));
+    console.log(`  Tasks:        ${estimate.breakdown.taskCount}`);
+    console.log(`  Conditions:   ${estimate.breakdown.conditionCount}`);
+    console.log(`  Repetitions:  ${estimate.breakdown.repetitions}`);
+    console.log(`  Warmup reps:  ${config.warmupReps}`);
+    console.log(`  Total runs:   ${estimate.breakdown.totalSessions}`);
+    console.log(pc.dim("─".repeat(40)));
+    console.log(`  Est. per task: $${estimate.perTaskUsd.toFixed(4)}`);
+    console.log(pc.bold(`  Est. total:    $${estimate.totalUsd.toFixed(2)}`));
+    console.log();
+
+    return {
+      timestamp: new Date().toISOString(),
+      clarteVersion,
+      gitSha,
+      config,
+      systemMetadata,
+      sessions: [],
+      skippedSessions: 0,
+      comparisons: [],
+      byDifficulty: [],
+      byCategory: [],
+      summary: emptySummary(),
+    };
+  }
+
+  const totalReps = config.warmupReps + config.repetitions;
+  console.log(pc.bold(`\nBenchmark: ${tasks.length} tasks × ${conditions.length} conditions × ${config.repetitions} reps`));
+  if (config.warmupReps > 0) {
+    console.log(pc.dim(`  (${config.warmupReps} warmup rep(s) will be discarded)`));
+  }
+  console.log();
+
+  // Load checkpoint if resuming
+  let sessions: SessionMetrics[] = [];
+  let skippedSessions = 0;
+  let startTaskIdx = 0;
+  let startCondIdx = 0;
+  let startRep = 1;
+
+  if (resume) {
+    const checkpoint = await loadCheckpoint(config.outputDir, config);
+    if (checkpoint) {
+      sessions = checkpoint.sessions;
+      startTaskIdx = checkpoint.nextTaskIndex;
+      startCondIdx = checkpoint.nextConditionIndex;
+      startRep = checkpoint.nextRepetition;
+      console.log(pc.green(`  Resumed from checkpoint: ${sessions.length} sessions completed`));
+    }
+  }
+
+  // Build run schedule: interleave conditions per task for fairness
+  interface RunUnit {
+    taskIdx: number;
+    condIdx: number;
+    rep: number;
+    isWarmup: boolean;
+  }
+
+  const schedule: RunUnit[] = [];
+  for (let ti = 0; ti < tasks.length; ti++) {
+    for (let rep = 1; rep <= totalReps; rep++) {
+      const isWarmup = rep <= config.warmupReps;
+      // Interleave conditions within each rep
+      const condOrder = shuffleArray(
+        conditions.map((_, ci) => ci),
+        config.seed !== null ? config.seed + ti * 1000 + rep : null,
+      );
+      for (const ci of condOrder) {
+        schedule.push({ taskIdx: ti, condIdx: ci, rep, isWarmup });
+      }
+    }
+  }
+
+  // Skip already-completed runs if resuming
+  let scheduleStart = 0;
+  if (resume && sessions.length > 0) {
+    // Simple: skip the number of completed non-warmup sessions
+    // plus warmup sessions that were run
+    scheduleStart = 0;
+    for (let i = 0; i < schedule.length && scheduleStart < schedule.length; i++) {
+      const unit = schedule[i]!;
+      if (unit.isWarmup) {
+        scheduleStart++;
+        continue;
+      }
+      const task = tasks[unit.taskIdx]!;
+      const condition = conditions[unit.condIdx]!;
+      const found = sessions.some(
+        (s) =>
+          s.taskId === task.id &&
+          s.condition === condition &&
+          s.repetition === unit.rep - config.warmupReps,
+      );
+      if (found) scheduleStart++;
+      else break;
+    }
+  }
+
+  const totalScheduled = schedule.length - scheduleStart;
+  let completed = 0;
+
+  for (let si = scheduleStart; si < schedule.length; si++) {
+    const unit = schedule[si]!;
+    const task = tasks[unit.taskIdx]!;
+    const condition = conditions[unit.condIdx]!;
+    const repo = REPOS.find((r) => r.id === task.repoId);
+
+    if (!repo) {
+      console.log(pc.red(`  Repo not found: ${task.repoId}, skipping ${task.id}`));
+      continue;
+    }
+
+    const repLabel = unit.isWarmup ? `warmup ${unit.rep}` : `rep ${unit.rep - config.warmupReps}/${config.repetitions}`;
+    const label = `${task.id} [${condition}] ${repLabel}`;
+    completed++;
+    const progress = `[${completed}/${totalScheduled}]`;
+
+    if (unit.isWarmup) {
+      console.log(pc.dim(`${progress} ▸ ${label} (discarded)`));
+    } else {
+      console.log(pc.cyan(`${progress} ▸ ${label}`));
+    }
+
+    let workDir: string | null = null;
+    try {
+      const setupStart = performance.now();
+
+      // Prepare fresh workspace
+      workDir = await prepareWorkspace(repo);
+
+      // Run setup command if specified
+      if (repo.setupCommand) {
+        if (config.verbose) {
+          console.log(pc.dim(`  Setup: ${repo.setupCommand}`));
+        }
+        await runSetupCommand(workDir, repo.setupCommand);
+      }
+
+      // Generate clarte context for with-context condition
+      let contextContent: string | null = null;
+      if (condition === "with-context") {
+        if (config.verbose) {
+          console.log(pc.dim("  Generating clarte context..."));
+        }
+        try {
+          contextContent = await generateClarteContext(workDir);
+        } catch (err) {
+          console.log(pc.red(`  SKIP: clarte generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) skippedSessions++;
+          console.log();
+          continue;
+        }
+      }
+
+      const setupDurationMs = performance.now() - setupStart;
+
+      // Run agent
+      const placeholderEval = { passed: false, score: 0, criteria: [] };
+
+      if (config.verbose) {
+        console.log(pc.dim("  Running agent..."));
+      }
+
+      const currentWorkDir = workDir;
+      const session = await withRetry(
+        () => runAgent({
+          workspaceDir: currentWorkDir,
+          taskPrompt: task.prompt,
+          contextContent,
+          config,
+          taskId: task.id,
+          repoId: task.repoId,
+          condition,
+          repetition: unit.isWarmup ? 0 : unit.rep - config.warmupReps,
+          evaluation: placeholderEval,
+          pricing: config.pricing,
+          setupDurationMs,
+        }),
+        label,
+        config.verbose,
+      );
+
+      // Evaluate results
+      if (config.verbose) {
+        console.log(pc.dim("  Evaluating..."));
+      }
+      const evaluation = await runEvaluators(workDir, task.evaluators);
+      session.evaluation = evaluation;
+
+      const status = evaluation.passed ? pc.green("PASS") : pc.red("FAIL");
+      console.log(
+        `  ${status} | ${session.turns} turns | ${session.totalTokens.inputTokens + session.totalTokens.outputTokens} tokens | $${session.totalCostUsd.toFixed(4)}`,
+      );
+
+      if (config.verbose) {
+        for (const c of evaluation.criteria) {
+          const icon = c.passed ? pc.green("✓") : pc.red("✗");
+          console.log(`    ${icon} ${c.name}`);
+        }
+      }
+      console.log();
+
+      // Only record non-warmup sessions
+      if (!unit.isWarmup) {
+        sessions.push(session);
+
+        // Save checkpoint
+        await saveCheckpoint(config.outputDir, {
+          sessions,
+          nextTaskIndex: unit.taskIdx,
+          nextConditionIndex: unit.condIdx,
+          nextRepetition: unit.rep,
+          savedAt: new Date().toISOString(),
+          configHash: configHash(config),
+        });
+      }
+    } catch (err) {
+      console.log(pc.red(`  Error: ${(err as Error).message}`));
+      if (!unit.isWarmup) skippedSessions++;
+      console.log();
+    } finally {
+      if (workDir) {
+        await cleanupWorkspace(workDir);
+      }
+    }
+  }
+
+  // Clean up checkpoint on successful completion
+  await deleteCheckpoint(config.outputDir);
+
+  // Build comparisons
+  const comparisons = buildComparisons(sessions, tasks);
+
+  // Build stratified comparisons
+  const byDifficulty = buildStratifiedByDifficulty(sessions, tasks);
+  const byCategory = buildStratifiedByCategory(sessions, tasks);
+
+  // Build summary
+  const summary = buildSummary(sessions);
+
+  return {
+    timestamp: new Date().toISOString(),
+    clarteVersion,
+    gitSha,
+    config,
+    systemMetadata,
+    sessions,
+    skippedSessions,
+    comparisons,
+    byDifficulty,
+    byCategory,
+    summary,
+  };
+}
+
+function buildComparisons(
+  sessions: SessionMetrics[],
+  tasks: typeof ALL_TASKS,
+): ComparisonRow[] {
+  const rows: ComparisonRow[] = [];
+
+  for (const task of tasks) {
+    const withCtx = sessions.filter(
+      (s) => s.taskId === task.id && s.condition === "with-context",
+    );
+    const withoutCtx = sessions.filter(
+      (s) => s.taskId === task.id && s.condition === "without-context",
+    );
+
+    if (withCtx.length === 0 || withoutCtx.length === 0) continue;
+
+    const wcMetrics = aggregateMetrics(withCtx);
+    const woMetrics = aggregateMetrics(withoutCtx);
+    const deltas = computeDeltas(woMetrics, wcMetrics);
+    deltas.tests = computeStatisticalTests(withoutCtx, withCtx);
+
+    rows.push({
+      taskId: task.id,
+      repoId: task.repoId,
+      category: task.category,
+      difficulty: task.difficulty,
+      withContext: wcMetrics,
+      withoutContext: woMetrics,
+      deltas,
+    });
+  }
+
+  return rows;
+}
+
+function buildStratifiedByDifficulty(
+  sessions: SessionMetrics[],
+  tasks: typeof ALL_TASKS,
+): StratifiedComparison[] {
+  const difficulties = [...new Set(tasks.map((t) => t.difficulty))] as TaskDifficulty[];
+  const results: StratifiedComparison[] = [];
+
+  for (const diff of difficulties) {
+    const taskIds = new Set(tasks.filter((t) => t.difficulty === diff).map((t) => t.id));
+    const withCtx = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === "with-context");
+    const withoutCtx = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === "without-context");
+
+    if (withCtx.length === 0 || withoutCtx.length === 0) continue;
+
+    const wcMetrics = aggregateMetrics(withCtx);
+    const woMetrics = aggregateMetrics(withoutCtx);
+    const deltas = computeDeltas(woMetrics, wcMetrics);
+    deltas.tests = computeStatisticalTests(withoutCtx, withCtx);
+
+    results.push({ label: diff, withContext: wcMetrics, withoutContext: woMetrics, deltas });
+  }
+
+  return results;
+}
+
+function buildStratifiedByCategory(
+  sessions: SessionMetrics[],
+  tasks: typeof ALL_TASKS,
+): StratifiedComparison[] {
+  const categories = [...new Set(tasks.map((t) => t.category))] as TaskCategory[];
+  const results: StratifiedComparison[] = [];
+
+  for (const cat of categories) {
+    const taskIds = new Set(tasks.filter((t) => t.category === cat).map((t) => t.id));
+    const withCtx = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === "with-context");
+    const withoutCtx = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === "without-context");
+
+    if (withCtx.length === 0 || withoutCtx.length === 0) continue;
+
+    const wcMetrics = aggregateMetrics(withCtx);
+    const woMetrics = aggregateMetrics(withoutCtx);
+    const deltas = computeDeltas(woMetrics, wcMetrics);
+    deltas.tests = computeStatisticalTests(withoutCtx, withCtx);
+
+    results.push({ label: cat, withContext: wcMetrics, withoutContext: woMetrics, deltas });
+  }
+
+  return results;
+}
+
+function buildSummary(sessions: SessionMetrics[]): BenchmarkReport["summary"] {
+  const withCtx = sessions.filter((s) => s.condition === "with-context");
+  const withoutCtx = sessions.filter((s) => s.condition === "without-context");
+
+  if (withCtx.length === 0 || withoutCtx.length === 0) {
+    return emptySummary();
+  }
+
+  const wcMetrics = aggregateMetrics(withCtx);
+  const woMetrics = aggregateMetrics(withoutCtx);
+  const deltas = computeDeltas(woMetrics, wcMetrics);
+  deltas.tests = computeStatisticalTests(withoutCtx, withCtx);
+
+  return {
+    withContext: wcMetrics,
+    withoutContext: woMetrics,
+    deltas,
+  };
+}
+
+function emptySummary(): BenchmarkReport["summary"] {
+  return {
+    withContext: emptyAggregatedMetrics(),
+    withoutContext: emptyAggregatedMetrics(),
+    deltas: emptyDeltas(),
+  };
+}
