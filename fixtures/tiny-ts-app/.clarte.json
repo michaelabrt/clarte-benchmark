@@ -1,0 +1,10 @@
+{
+  "ides": ["claude"],
+  "projectPurpose": "A tiny TypeScript app used as a benchmark fixture",
+  "keyPatterns": "",
+  "gotchas": "",
+  "generateSnapshot": true,
+  "snapshotPaths": [],
+  "stackCorrections": "",
+  "generatePerPackage": false
+}
