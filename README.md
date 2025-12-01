@@ -1,6 +1,6 @@
 # clarte-benchmark
 
-Benchmark harness for measuring the impact of [Clart&eacute;](https://github.com/michadenheijer/clarte)-generated context files on AI coding agent performance.
+Benchmark harness for measuring the impact of [Clart&eacute;](https://github.com/michaelabrt/clarte)-generated context files on AI coding agent performance.
 
 Runs identical coding tasks **with** and **without** Clart&eacute; context, then compares cost, speed, token usage, tool calls, and correctness across conditions with proper statistical testing.
 
