@@ -38,10 +38,68 @@ function percentile(sorted: number[], p: number): number {
 
 // ── Statistical tests ──
 
+/** Binomial coefficient C(n, k) */
+function binomialCoeff(n: number, k: number): number {
+  if (k < 0 || k > n) return 0;
+  if (k === 0 || k === n) return 1;
+  if (k > n - k) k = n - k;
+  let result = 1;
+  for (let i = 0; i < k; i++) {
+    result = (result * (n - i)) / (i + 1);
+  }
+  return Math.round(result);
+}
+
+/** Enumerate all C(n, k) subsets of indices [0..n-1], calling callback with each subset. */
+function forEachCombination(
+  n: number,
+  k: number,
+  callback: (indices: number[]) => void,
+): void {
+  const indices = Array.from({ length: k }, (_, i) => i);
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    callback(indices);
+    // Find rightmost index that can be incremented
+    let i = k - 1;
+    while (i >= 0 && indices[i] === n - k + i) i--;
+    if (i < 0) break;
+    indices[i]!++;
+    for (let j = i + 1; j < k; j++) {
+      indices[j] = indices[j - 1]! + 1;
+    }
+  }
+}
+
+/**
+ * Exact Mann-Whitney U p-value by enumerating all C(n1+n2, n1) subsets.
+ * Returns two-tailed p-value: fraction of permutations where U ≤ observed.
+ */
+function mannWhitneyExact(
+  ranks: number[],
+  n1: number,
+  n2: number,
+  observedU: number,
+): number {
+  const total = binomialCoeff(n1 + n2, n1);
+  let count = 0;
+
+  forEachCombination(n1 + n2, n1, (indices) => {
+    let r1 = 0;
+    for (const idx of indices) r1 += ranks[idx]!;
+    const u1 = r1 - (n1 * (n1 + 1)) / 2;
+    const u2 = n1 * n2 - u1;
+    const u = Math.min(u1, u2);
+    if (u <= observedU) count++;
+  });
+
+  return count / total;
+}
+
 /**
  * Mann-Whitney U test for two independent samples.
- * Returns U statistic and approximate p-value using normal approximation.
- * For n1, n2 >= 8, the normal approximation is reasonable.
+ * Uses exact permutation p-value for small samples (n1 < 8 or n2 < 8),
+ * normal approximation otherwise.
  */
 export function mannWhitneyU(
   a: number[],
@@ -81,7 +139,13 @@ export function mannWhitneyU(
   const u2 = n1 * n2 - u1;
   const u = Math.min(u1, u2);
 
-  // Normal approximation with continuity correction
+  // Use exact test for small samples
+  if (n1 < 8 || n2 < 8) {
+    const pValue = mannWhitneyExact(ranks, n1, n2, u);
+    return { u, pValue };
+  }
+
+  // Normal approximation for larger samples
   const mu = (n1 * n2) / 2;
   const sigma = Math.sqrt((n1 * n2 * (n1 + n2 + 1)) / 12);
   if (sigma === 0) return { u, pValue: 1 };
@@ -157,7 +221,7 @@ export function bootstrapCI(
   level = 0.95,
   nResamples = 10_000,
 ): ConfidenceInterval | null {
-  if (arr.length < 3) return null;
+  if (arr.length < 5) return null;
 
   const observed = medianOf(arr);
   const medians: number[] = [];
@@ -179,6 +243,20 @@ export function bootstrapCI(
 
   medians.sort((a, b) => a - b);
 
+  const alpha = (1 - level) / 2;
+
+  // For small samples (n < 10), use percentile bootstrap (skip BCa correction)
+  if (arr.length < 10) {
+    const lowerIdx = Math.max(0, Math.floor(alpha * nResamples));
+    const upperIdx = Math.min(nResamples - 1, Math.floor((1 - alpha) * nResamples));
+    return {
+      lower: medians[lowerIdx]!,
+      upper: medians[upperIdx]!,
+      level,
+    };
+  }
+
+  // BCa bootstrap for n >= 10
   // Bias correction
   const belowObserved = medians.filter((m) => m < observed).length;
   const z0 = normalQuantile(belowObserved / nResamples);
@@ -194,7 +272,6 @@ export function bootstrapCI(
   const den = jackknifeMeans.reduce((s, v) => s + Math.pow(jMean - v, 2), 0);
   const a = den === 0 ? 0 : num / (6 * Math.pow(den, 1.5));
 
-  const alpha = (1 - level) / 2;
   const zAlpha = normalQuantile(alpha);
   const zUpper = normalQuantile(1 - alpha);
 
@@ -326,6 +403,40 @@ function hypergeometricPMF(k: number, n1: number, K: number, N: number): number 
   return Math.exp(logP);
 }
 
+// ── Multiple comparison correction ──
+
+/**
+ * Benjamini-Hochberg procedure for controlling the false discovery rate.
+ * Mutates the StatisticalTest objects in place, setting adjustedPValue and adjustedSignificant.
+ */
+export function benjaminiHochberg(allTests: StatisticalTest[], alpha = 0.05): void {
+  // Collect tests with non-null p-values
+  const withP = allTests.filter((t) => t.pValue != null);
+  if (withP.length === 0) return;
+
+  const m = withP.length;
+
+  // Sort by p-value ascending
+  const sorted = withP
+    .map((t, i) => ({ test: t, origIdx: i, p: t.pValue! }))
+    .sort((a, b) => a.p - b.p);
+
+  // Compute adjusted p-values: adj[i] = p[i] * m / rank
+  const adjP = sorted.map((s, i) => s.p * m / (i + 1));
+
+  // Enforce monotonicity backward (right to left)
+  for (let i = adjP.length - 2; i >= 0; i--) {
+    adjP[i] = Math.min(adjP[i]!, adjP[i + 1]!);
+  }
+
+  // Cap at 1.0 and write back
+  for (let i = 0; i < sorted.length; i++) {
+    const adj = Math.min(1.0, adjP[i]!);
+    sorted[i]!.test.adjustedPValue = adj;
+    sorted[i]!.test.adjustedSignificant = adj < alpha;
+  }
+}
+
 // ── Aggregation ──
 
 export function aggregateMetrics(sessions: SessionMetrics[]): AggregatedMetrics {
@@ -452,6 +563,8 @@ export function computeStatisticalTests(
       significant: mwu.pValue < 0.05,
       effectSize: cd.delta,
       effectSizeLabel: cd.label,
+      adjustedPValue: null,
+      adjustedSignificant: false,
     };
   }
 
@@ -468,6 +581,8 @@ export function computeStatisticalTests(
     significant: fisher.pValue < 0.05,
     effectSize: null,
     effectSizeLabel: null,
+    adjustedPValue: null,
+    adjustedSignificant: false,
   };
 
   return tests;

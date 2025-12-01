@@ -6,7 +6,9 @@ import type {
   AggregatedMetrics,
   MetricDeltas,
   StratifiedComparison,
+  SummaryComparison,
   ConfidenceInterval,
+  Condition,
 } from "./types.js";
 
 function reportBasename(report: BenchmarkReport): string {
@@ -66,7 +68,7 @@ export async function writeMarkdownReport(
   // Summary
   lines.push("## Summary");
   lines.push("");
-  lines.push(renderSummaryTable(report.summary));
+  lines.push(renderSummaryTables(report.summary));
   lines.push("");
 
   // Per-task results
@@ -110,17 +112,41 @@ export async function writeMarkdownReport(
   return filepath;
 }
 
-function renderSummaryTable(summary: {
-  withContext: AggregatedMetrics;
-  withoutContext: AggregatedMetrics;
-  deltas: MetricDeltas;
-}): string {
-  const { withContext: wc, withoutContext: wo, deltas: d } = summary;
+function conditionLabel(c: Condition): string {
+  switch (c) {
+    case "with-context": return "With Context";
+    case "without-context": return "Without Context";
+    case "placebo-random": return "Placebo (Random)";
+    case "placebo-minimal": return "Placebo (Minimal)";
+  }
+}
+
+function renderSummaryTables(summaries: SummaryComparison[]): string {
+  if (summaries.length === 0) return "*No comparison data available.*";
+  return summaries.map((s) => renderSummaryTable(s)).join("\n\n");
+}
+
+function renderSummaryTable(summary: SummaryComparison): string {
+  const { baseline: wo, treatment: wc, deltas: d } = summary;
   const lines: string[] = [];
   const tests = d.tests;
+  const lowN = wo.sampleSize < 10 || wc.sampleSize < 10;
+  const minN = Math.min(wo.sampleSize, wc.sampleSize);
 
-  lines.push("| Metric | Without Context | With Context | Delta | 95% CI | p-value | Effect |");
-  lines.push("|--------|----------------|--------------|-------|--------|---------|--------|");
+  const baseLabel = conditionLabel(summary.baselineCondition);
+  const treatLabel = conditionLabel(summary.treatmentCondition);
+
+  lines.push(`### ${treatLabel} vs. ${baseLabel}`);
+  lines.push("");
+  lines.push(`| Metric | ${baseLabel} | ${treatLabel} | Delta | 95% CI | p-value | p-adj | Effect |`);
+  lines.push("|--------|----------------|--------------|-------|--------|---------|-------|--------|");
+
+  const fmtP = (t: { pValue: number | null; adjustedPValue: number | null } | undefined): { pStr: string; pAdjStr: string } => {
+    if (minN < 10) return { pStr: "n<10", pAdjStr: "n<10" };
+    const pStr = t?.pValue != null ? (t.pValue < 0.001 ? "<0.001" : t.pValue.toFixed(3)) : "—";
+    const pAdjStr = t?.adjustedPValue != null ? (t.adjustedPValue < 0.001 ? "<0.001" : t.adjustedPValue.toFixed(3)) : "—";
+    return { pStr, pAdjStr };
+  };
 
   const row = (
     name: string,
@@ -131,11 +157,11 @@ function renderSummaryTable(summary: {
     testName?: string,
   ) => {
     const t = testName ? tests[testName] : undefined;
-    const pStr = t?.pValue != null ? (t.pValue < 0.001 ? "<0.001" : t.pValue.toFixed(3)) : "—";
+    const { pStr, pAdjStr } = fmtP(t);
     const effStr = t?.effectSizeLabel ?? "—";
-    const sigMarker = t?.significant ? " *" : "";
+    const sigMarker = minN >= 10 && t?.adjustedSignificant ? " *" : "";
     lines.push(
-      `| ${name} | ${woVal} | ${wcVal} | ${fmtDelta(delta)}${sigMarker} | ${fmtCI(ci)} | ${pStr} | ${effStr} |`,
+      `| ${name} | ${woVal} | ${wcVal} | ${fmtDelta(delta)}${sigMarker} | ${fmtCI(ci, lowN)} | ${pStr} | ${pAdjStr} | ${effStr} |`,
     );
   };
 
@@ -147,28 +173,33 @@ function renderSummaryTable(summary: {
   row("Editing calls (median)", String(wo.medianEditingCalls), String(wc.medianEditingCalls), d.editingCallsDelta, null, "editingCalls");
 
   lines.push(
-    `| Cache hit rate (median) | ${(wo.medianCacheHitRate * 100).toFixed(0)}% | ${(wc.medianCacheHitRate * 100).toFixed(0)}% | ${fmtAbsDelta(d.cacheHitRateDelta)} | — | — | — |`,
+    `| Cache hit rate (median) | ${(wo.medianCacheHitRate * 100).toFixed(0)}% | ${(wc.medianCacheHitRate * 100).toFixed(0)}% | ${fmtAbsDelta(d.cacheHitRateDelta)} | — | — | — | — |`,
+  );
+  const durTest = tests["duration"];
+  const { pStr: durPStr, pAdjStr: durPAdjStr } = fmtP(durTest);
+  const durSig = minN >= 10 && durTest?.adjustedSignificant ? " *" : "";
+  lines.push(
+    `| Duration (median) | ${fmtDuration(wo.medianDurationMs)} | ${fmtDuration(wc.medianDurationMs)} | ${fmtDelta(d.durationDelta)}${durSig} | ${fmtCIDuration(wo.ciDuration)} | ${durPStr} | ${durPAdjStr} | ${durTest?.effectSizeLabel ?? "—"} |`,
+  );
+  const prTest = tests["passRate"];
+  const { pStr: prPStr, pAdjStr: prPAdjStr } = fmtP(prTest);
+  lines.push(
+    `| Pass rate | ${(wo.passRate * 100).toFixed(0)}% | ${(wc.passRate * 100).toFixed(0)}% | ${fmtAbsDelta(d.passRateDelta)} | — | ${prPStr} | ${prPAdjStr} | — |`,
   );
   lines.push(
-    `| Duration (median) | ${fmtDuration(wo.medianDurationMs)} | ${fmtDuration(wc.medianDurationMs)} | ${fmtDelta(d.durationDelta)} | ${fmtCIDuration(wo.ciDuration)} | ${tests["duration"]?.pValue != null ? tests["duration"]!.pValue.toFixed(3) : "—"} | ${tests["duration"]?.effectSizeLabel ?? "—"} |`,
-  );
-  lines.push(
-    `| Pass rate | ${(wo.passRate * 100).toFixed(0)}% | ${(wc.passRate * 100).toFixed(0)}% | ${fmtAbsDelta(d.passRateDelta)} | — | ${tests["passRate"]?.pValue != null ? tests["passRate"]!.pValue.toFixed(3) : "—"} | — |`,
-  );
-  lines.push(
-    `| Median score | ${wo.medianScore.toFixed(2)} | ${wc.medianScore.toFixed(2)} | ${fmtAbsDelta(d.scoreDelta)} | — | — | — |`,
+    `| Median score | ${wo.medianScore.toFixed(2)} | ${wc.medianScore.toFixed(2)} | ${fmtAbsDelta(d.scoreDelta)} | — | — | — | — |`,
   );
 
   // Sample size
   lines.push("");
-  lines.push(`**Sample size:** N=${wo.sampleSize} (without) / N=${wc.sampleSize} (with)`);
+  lines.push(`**Sample size:** N=${wo.sampleSize} (${baseLabel.toLowerCase()}) / N=${wc.sampleSize} (${treatLabel.toLowerCase()})`);
 
   // IQR section
   if (wo.iqrInputTokens > 0 || wc.iqrInputTokens > 0) {
     lines.push("");
     lines.push("**IQR (interquartile range):**");
     lines.push("");
-    lines.push("| Metric | Without Context | With Context |");
+    lines.push(`| Metric | ${baseLabel} | ${treatLabel} |`);
     lines.push("|--------|----------------|--------------|");
     lines.push(`| Input tokens | ${wo.iqrInputTokens.toFixed(0)} | ${wc.iqrInputTokens.toFixed(0)} |`);
     lines.push(`| Output tokens | ${wo.iqrOutputTokens.toFixed(0)} | ${wc.iqrOutputTokens.toFixed(0)} |`);
@@ -178,6 +209,13 @@ function renderSummaryTable(summary: {
     lines.push(`| Cache hit rate | ${(wo.iqrCacheHitRate * 100).toFixed(1)}% | ${(wc.iqrCacheHitRate * 100).toFixed(1)}% |`);
   }
 
+  if (lowN) {
+    lines.push("");
+    lines.push("† CIs use percentile bootstrap (n < 10); coverage may be below nominal 95%.");
+    lines.push("");
+    lines.push("p-values suppressed for n < 10. Effect sizes (Cliff's delta) are reported regardless of sample size.");
+  }
+
   return lines.join("\n");
 }
 
@@ -185,18 +223,21 @@ function renderComparisonTable(rows: ComparisonRow[]): string {
   const lines: string[] = [];
 
   lines.push(
-    "| Task | Difficulty | Cost (w/o) | Cost (w/) | Cost Δ | p-value | Effect | Turns (w/o → w/) | Duration Δ | Pass (w/o → w/) |",
+    "| Task | Condition | Difficulty | Cost (base) | Cost (treat) | Cost Δ | p-value | p-adj | Effect | Turns (base → treat) | Duration Δ | Pass (base → treat) |",
   );
   lines.push(
-    "|------|-----------|------------|-----------|--------|---------|--------|------------------|------------|-----------------|",
+    "|------|-----------|-----------|-------------|--------------|--------|---------|-------|--------|----------------------|------------|---------------------|",
   );
 
   for (const row of rows) {
     const costTest = row.deltas.tests["cost"];
-    const pStr = costTest?.pValue != null ? costTest.pValue.toFixed(3) : "—";
+    const rowMinN = Math.min(row.baseline.sampleSize, row.treatment.sampleSize);
+    const pStr = rowMinN < 10 ? "n<10" : (costTest?.pValue != null ? costTest.pValue.toFixed(3) : "—");
+    const pAdjStr = rowMinN < 10 ? "n<10" : (costTest?.adjustedPValue != null ? costTest.adjustedPValue.toFixed(3) : "—");
     const effStr = costTest?.effectSizeLabel ?? "—";
+    const sigMarker = rowMinN >= 10 && costTest?.adjustedSignificant ? " *" : "";
     lines.push(
-      `| ${row.taskId} | ${row.difficulty} | $${row.withoutContext.medianTotalCost.toFixed(4)} | $${row.withContext.medianTotalCost.toFixed(4)} | ${fmtDelta(row.deltas.costDelta)} | ${pStr} | ${effStr} | ${row.withoutContext.medianTurns} → ${row.withContext.medianTurns} | ${fmtDelta(row.deltas.durationDelta)} | ${(row.withoutContext.passRate * 100).toFixed(0)}% → ${(row.withContext.passRate * 100).toFixed(0)}% |`,
+      `| ${row.taskId} | ${conditionLabel(row.treatmentCondition)} | ${row.difficulty} | $${row.baseline.medianTotalCost.toFixed(4)} | $${row.treatment.medianTotalCost.toFixed(4)} | ${fmtDelta(row.deltas.costDelta)}${sigMarker} | ${pStr} | ${pAdjStr} | ${effStr} | ${row.baseline.medianTurns} → ${row.treatment.medianTurns} | ${fmtDelta(row.deltas.durationDelta)} | ${(row.baseline.passRate * 100).toFixed(0)}% → ${(row.treatment.passRate * 100).toFixed(0)}% |`,
     );
   }
 
@@ -206,15 +247,18 @@ function renderComparisonTable(rows: ComparisonRow[]): string {
 function renderStratifiedTable(rows: StratifiedComparison[]): string {
   const lines: string[] = [];
 
-  lines.push("| Stratum | N (w/o) | N (w/) | Cost Δ | p-value | Effect | Turns Δ | Duration Δ | Pass Δ |");
-  lines.push("|---------|---------|--------|--------|---------|--------|---------|------------|--------|");
+  lines.push("| Stratum | Condition | N (base) | N (treat) | Cost Δ | p-value | p-adj | Effect | Turns Δ | Duration Δ | Pass Δ |");
+  lines.push("|---------|-----------|----------|-----------|--------|---------|-------|--------|---------|------------|--------|");
 
   for (const row of rows) {
     const costTest = row.deltas.tests["cost"];
-    const pStr = costTest?.pValue != null ? costTest.pValue.toFixed(3) : "—";
+    const rowMinN = Math.min(row.baseline.sampleSize, row.treatment.sampleSize);
+    const pStr = rowMinN < 10 ? "n<10" : (costTest?.pValue != null ? costTest.pValue.toFixed(3) : "—");
+    const pAdjStr = rowMinN < 10 ? "n<10" : (costTest?.adjustedPValue != null ? costTest.adjustedPValue.toFixed(3) : "—");
     const effStr = costTest?.effectSizeLabel ?? "—";
+    const sigMarker = rowMinN >= 10 && costTest?.adjustedSignificant ? " *" : "";
     lines.push(
-      `| ${row.label} | ${row.withoutContext.sampleSize} | ${row.withContext.sampleSize} | ${fmtDelta(row.deltas.costDelta)} | ${pStr} | ${effStr} | ${fmtDelta(row.deltas.turnsDelta)} | ${fmtDelta(row.deltas.durationDelta)} | ${fmtAbsDelta(row.deltas.passRateDelta)} |`,
+      `| ${row.label} | ${conditionLabel(row.treatmentCondition)} | ${row.baseline.sampleSize} | ${row.treatment.sampleSize} | ${fmtDelta(row.deltas.costDelta)}${sigMarker} | ${pStr} | ${pAdjStr} | ${effStr} | ${fmtDelta(row.deltas.turnsDelta)} | ${fmtDelta(row.deltas.durationDelta)} | ${fmtAbsDelta(row.deltas.passRateDelta)} |`,
     );
   }
 
@@ -234,9 +278,10 @@ function fmtAbsDelta(value: number): string {
   return `${sign}${pct.toFixed(1)}pp`;
 }
 
-function fmtCI(ci: ConfidenceInterval | null): string {
+function fmtCI(ci: ConfidenceInterval | null, lowN = false): string {
   if (!ci) return "—";
-  return `[${ci.lower.toFixed(1)}, ${ci.upper.toFixed(1)}]`;
+  const base = `[${ci.lower.toFixed(1)}, ${ci.upper.toFixed(1)}]`;
+  return lowN ? `${base} †` : base;
 }
 
 function fmtCIDuration(ci: ConfidenceInterval | null): string {

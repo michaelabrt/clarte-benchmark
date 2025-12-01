@@ -12,8 +12,10 @@ import type {
   CheckpointData,
   SystemMetadata,
   StratifiedComparison,
+  SummaryComparison,
   TaskCategory,
   TaskDifficulty,
+  Condition,
 } from "./types.js";
 import { ALL_TASKS } from "./tasks/index.js";
 import { REPOS } from "./repos/registry.js";
@@ -21,6 +23,8 @@ import {
   prepareWorkspace,
   runSetupCommand,
   generateClarteContext,
+  generatePlaceboRandom,
+  generatePlaceboMinimal,
   cleanupWorkspace,
 } from "./repos/index.js";
 import { runAgent } from "./agent.js";
@@ -32,7 +36,9 @@ import {
   computeStatisticalTests,
   emptyAggregatedMetrics,
   emptyDeltas,
+  benjaminiHochberg,
 } from "./stats.js";
+import type { StatisticalTest } from "./types.js";
 
 // ── Retry ──
 
@@ -175,14 +181,14 @@ export async function runBenchmark(
     return true;
   });
 
-  const conditions = config.conditionFilter.length > 0
+  const conditions: Condition[] = config.conditionFilter.length > 0
     ? config.conditionFilter
-    : (["without-context", "with-context"] as const);
+    : ["without-context", "with-context"];
 
   // Power analysis warning
-  if (!config.dryRun && config.repetitions < 10) {
+  if (!config.dryRun && config.repetitions < 15) {
     console.log(pc.yellow(`  Warning: ${config.repetitions} repetitions provides low statistical power.`));
-    console.log(pc.yellow(`  Recommend 10+ reps for meaningful results, 20+ for publishable results.`));
+    console.log(pc.yellow(`  Recommend 15+ reps for meaningful results, 20+ for publishable results.`));
     console.log();
   }
 
@@ -332,7 +338,7 @@ export async function runBenchmark(
         await runSetupCommand(workDir, repo.setupCommand);
       }
 
-      // Generate clarte context for with-context condition
+      // Generate context based on condition
       let contextContent: string | null = null;
       if (condition === "with-context") {
         if (config.verbose) {
@@ -346,6 +352,10 @@ export async function runBenchmark(
           console.log();
           continue;
         }
+      } else if (condition === "placebo-random") {
+        contextContent = generatePlaceboRandom();
+      } else if (condition === "placebo-minimal") {
+        contextContent = generatePlaceboMinimal(repo.language, "vitest");
       }
 
       const setupDurationMs = performance.now() - setupStart;
@@ -424,15 +434,35 @@ export async function runBenchmark(
   // Clean up checkpoint on successful completion
   await deleteCheckpoint(config.outputDir);
 
+  // Determine treatment conditions (everything except baseline)
+  const baselineCondition: Condition = "without-context";
+  const treatmentConditions = conditions.filter((c) => c !== baselineCondition);
+
   // Build comparisons
-  const comparisons = buildComparisons(sessions, tasks);
+  const comparisons = buildComparisons(sessions, tasks, baselineCondition, treatmentConditions);
 
   // Build stratified comparisons
-  const byDifficulty = buildStratifiedByDifficulty(sessions, tasks);
-  const byCategory = buildStratifiedByCategory(sessions, tasks);
+  const byDifficulty = buildStratifiedByDifficulty(sessions, tasks, baselineCondition, treatmentConditions);
+  const byCategory = buildStratifiedByCategory(sessions, tasks, baselineCondition, treatmentConditions);
 
   // Build summary
-  const summary = buildSummary(sessions);
+  const summary = buildSummary(sessions, baselineCondition, treatmentConditions);
+
+  // Apply Benjamini-Hochberg correction across all tests
+  const allTests: StatisticalTest[] = [];
+  for (const row of comparisons) {
+    allTests.push(...Object.values(row.deltas.tests));
+  }
+  for (const row of byDifficulty) {
+    allTests.push(...Object.values(row.deltas.tests));
+  }
+  for (const row of byCategory) {
+    allTests.push(...Object.values(row.deltas.tests));
+  }
+  for (const sc of summary) {
+    allTests.push(...Object.values(sc.deltas.tests));
+  }
+  benjaminiHochberg(allTests);
 
   return {
     timestamp: new Date().toISOString(),
@@ -452,33 +482,40 @@ export async function runBenchmark(
 function buildComparisons(
   sessions: SessionMetrics[],
   tasks: typeof ALL_TASKS,
+  baselineCondition: Condition,
+  treatmentConditions: Condition[],
 ): ComparisonRow[] {
   const rows: ComparisonRow[] = [];
 
   for (const task of tasks) {
-    const withCtx = sessions.filter(
-      (s) => s.taskId === task.id && s.condition === "with-context",
+    const baselineSessions = sessions.filter(
+      (s) => s.taskId === task.id && s.condition === baselineCondition,
     );
-    const withoutCtx = sessions.filter(
-      (s) => s.taskId === task.id && s.condition === "without-context",
-    );
+    if (baselineSessions.length === 0) continue;
 
-    if (withCtx.length === 0 || withoutCtx.length === 0) continue;
+    for (const treatCond of treatmentConditions) {
+      const treatSessions = sessions.filter(
+        (s) => s.taskId === task.id && s.condition === treatCond,
+      );
+      if (treatSessions.length === 0) continue;
 
-    const wcMetrics = aggregateMetrics(withCtx);
-    const woMetrics = aggregateMetrics(withoutCtx);
-    const deltas = computeDeltas(woMetrics, wcMetrics);
-    deltas.tests = computeStatisticalTests(withoutCtx, withCtx);
+      const baseMetrics = aggregateMetrics(baselineSessions);
+      const treatMetrics = aggregateMetrics(treatSessions);
+      const deltas = computeDeltas(baseMetrics, treatMetrics);
+      deltas.tests = computeStatisticalTests(baselineSessions, treatSessions);
 
-    rows.push({
-      taskId: task.id,
-      repoId: task.repoId,
-      category: task.category,
-      difficulty: task.difficulty,
-      withContext: wcMetrics,
-      withoutContext: woMetrics,
-      deltas,
-    });
+      rows.push({
+        taskId: task.id,
+        repoId: task.repoId,
+        category: task.category,
+        difficulty: task.difficulty,
+        baselineCondition,
+        treatmentCondition: treatCond,
+        baseline: baseMetrics,
+        treatment: treatMetrics,
+        deltas,
+      });
+    }
   }
 
   return rows;
@@ -487,23 +524,35 @@ function buildComparisons(
 function buildStratifiedByDifficulty(
   sessions: SessionMetrics[],
   tasks: typeof ALL_TASKS,
+  baselineCondition: Condition,
+  treatmentConditions: Condition[],
 ): StratifiedComparison[] {
   const difficulties = [...new Set(tasks.map((t) => t.difficulty))] as TaskDifficulty[];
   const results: StratifiedComparison[] = [];
 
   for (const diff of difficulties) {
     const taskIds = new Set(tasks.filter((t) => t.difficulty === diff).map((t) => t.id));
-    const withCtx = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === "with-context");
-    const withoutCtx = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === "without-context");
+    const baselineSessions = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === baselineCondition);
+    if (baselineSessions.length === 0) continue;
 
-    if (withCtx.length === 0 || withoutCtx.length === 0) continue;
+    for (const treatCond of treatmentConditions) {
+      const treatSessions = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === treatCond);
+      if (treatSessions.length === 0) continue;
 
-    const wcMetrics = aggregateMetrics(withCtx);
-    const woMetrics = aggregateMetrics(withoutCtx);
-    const deltas = computeDeltas(woMetrics, wcMetrics);
-    deltas.tests = computeStatisticalTests(withoutCtx, withCtx);
+      const baseMetrics = aggregateMetrics(baselineSessions);
+      const treatMetrics = aggregateMetrics(treatSessions);
+      const deltas = computeDeltas(baseMetrics, treatMetrics);
+      deltas.tests = computeStatisticalTests(baselineSessions, treatSessions);
 
-    results.push({ label: diff, withContext: wcMetrics, withoutContext: woMetrics, deltas });
+      results.push({
+        label: diff,
+        baselineCondition,
+        treatmentCondition: treatCond,
+        baseline: baseMetrics,
+        treatment: treatMetrics,
+        deltas,
+      });
+    }
   }
 
   return results;
@@ -512,52 +561,70 @@ function buildStratifiedByDifficulty(
 function buildStratifiedByCategory(
   sessions: SessionMetrics[],
   tasks: typeof ALL_TASKS,
+  baselineCondition: Condition,
+  treatmentConditions: Condition[],
 ): StratifiedComparison[] {
   const categories = [...new Set(tasks.map((t) => t.category))] as TaskCategory[];
   const results: StratifiedComparison[] = [];
 
   for (const cat of categories) {
     const taskIds = new Set(tasks.filter((t) => t.category === cat).map((t) => t.id));
-    const withCtx = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === "with-context");
-    const withoutCtx = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === "without-context");
+    const baselineSessions = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === baselineCondition);
+    if (baselineSessions.length === 0) continue;
 
-    if (withCtx.length === 0 || withoutCtx.length === 0) continue;
+    for (const treatCond of treatmentConditions) {
+      const treatSessions = sessions.filter((s) => taskIds.has(s.taskId) && s.condition === treatCond);
+      if (treatSessions.length === 0) continue;
 
-    const wcMetrics = aggregateMetrics(withCtx);
-    const woMetrics = aggregateMetrics(withoutCtx);
-    const deltas = computeDeltas(woMetrics, wcMetrics);
-    deltas.tests = computeStatisticalTests(withoutCtx, withCtx);
+      const baseMetrics = aggregateMetrics(baselineSessions);
+      const treatMetrics = aggregateMetrics(treatSessions);
+      const deltas = computeDeltas(baseMetrics, treatMetrics);
+      deltas.tests = computeStatisticalTests(baselineSessions, treatSessions);
 
-    results.push({ label: cat, withContext: wcMetrics, withoutContext: woMetrics, deltas });
+      results.push({
+        label: cat,
+        baselineCondition,
+        treatmentCondition: treatCond,
+        baseline: baseMetrics,
+        treatment: treatMetrics,
+        deltas,
+      });
+    }
   }
 
   return results;
 }
 
-function buildSummary(sessions: SessionMetrics[]): BenchmarkReport["summary"] {
-  const withCtx = sessions.filter((s) => s.condition === "with-context");
-  const withoutCtx = sessions.filter((s) => s.condition === "without-context");
+function buildSummary(
+  sessions: SessionMetrics[],
+  baselineCondition: Condition,
+  treatmentConditions: Condition[],
+): SummaryComparison[] {
+  const baselineSessions = sessions.filter((s) => s.condition === baselineCondition);
+  if (baselineSessions.length === 0) return [];
 
-  if (withCtx.length === 0 || withoutCtx.length === 0) {
-    return emptySummary();
+  const results: SummaryComparison[] = [];
+  for (const treatCond of treatmentConditions) {
+    const treatSessions = sessions.filter((s) => s.condition === treatCond);
+    if (treatSessions.length === 0) continue;
+
+    const baseMetrics = aggregateMetrics(baselineSessions);
+    const treatMetrics = aggregateMetrics(treatSessions);
+    const deltas = computeDeltas(baseMetrics, treatMetrics);
+    deltas.tests = computeStatisticalTests(baselineSessions, treatSessions);
+
+    results.push({
+      baselineCondition,
+      treatmentCondition: treatCond,
+      baseline: baseMetrics,
+      treatment: treatMetrics,
+      deltas,
+    });
   }
 
-  const wcMetrics = aggregateMetrics(withCtx);
-  const woMetrics = aggregateMetrics(withoutCtx);
-  const deltas = computeDeltas(woMetrics, wcMetrics);
-  deltas.tests = computeStatisticalTests(withoutCtx, withCtx);
-
-  return {
-    withContext: wcMetrics,
-    withoutContext: woMetrics,
-    deltas,
-  };
+  return results;
 }
 
-function emptySummary(): BenchmarkReport["summary"] {
-  return {
-    withContext: emptyAggregatedMetrics(),
-    withoutContext: emptyAggregatedMetrics(),
-    deltas: emptyDeltas(),
-  };
+function emptySummary(): SummaryComparison[] {
+  return [];
 }

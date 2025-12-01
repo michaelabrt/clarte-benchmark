@@ -1,4 +1,5 @@
 import type {
+  Condition,
   TokenUsage,
   ToolCallRecord,
   TurnMetrics,
@@ -19,7 +20,7 @@ export interface MetricsCollector {
   finalize(
     taskId: string,
     repoId: string,
-    condition: "with-context" | "without-context",
+    condition: Condition,
     repetition: number,
     evaluation: EvaluationResult,
     model: string,

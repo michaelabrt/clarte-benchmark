@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import pc from "picocolors";
-import type { BenchmarkReport, AggregatedMetrics, MetricDeltas } from "./types.js";
+import type { BenchmarkReport, AggregatedMetrics, MetricDeltas, SummaryComparison } from "./types.js";
 
 async function loadReport(path: string): Promise<BenchmarkReport> {
   const raw = await readFile(path, "utf-8");
@@ -53,7 +53,7 @@ function compareAggregated(
   printMetricRow("Pass rate", `${(oldM.passRate * 100).toFixed(0)}%`, `${(newM.passRate * 100).toFixed(0)}%`, fmtPct(newM.passRate - oldM.passRate));
 
   console.log();
-  console.log(pc.dim("  Context effectiveness (with-context delta):"));
+  console.log(pc.dim("  Context effectiveness (treatment vs baseline delta):"));
   printMetricRow("  Token delta", fmtPct(oldD.inputTokensDelta), fmtPct(newD.inputTokensDelta), "");
   printMetricRow("  Cost delta", fmtPct(oldD.costDelta), fmtPct(newD.costDelta), "");
   printMetricRow("  Exploration delta", fmtPct(oldD.explorationCallsDelta), fmtPct(newD.explorationCallsDelta), "");
@@ -86,38 +86,41 @@ ${pc.bold("Example:")}
   console.log(`  New: ${pc.dim(newPath)}`);
   console.log(`       clarte ${newReport.clarteVersion} (${newReport.gitSha}) — ${newReport.timestamp.slice(0, 10)}`);
 
-  // Overall summary: with-context condition
-  compareAggregated(
-    "With Context",
-    oldReport.summary.withContext,
-    newReport.summary.withContext,
-    oldReport.summary.deltas,
-    newReport.summary.deltas,
-  );
+  // Compare each summary comparison by matching treatment condition
+  for (const newSC of newReport.summary) {
+    const oldSC = oldReport.summary.find(
+      (s: SummaryComparison) => s.treatmentCondition === newSC.treatmentCondition,
+    );
+    if (!oldSC) {
+      console.log(pc.yellow(`\n  No matching old comparison for condition: ${newSC.treatmentCondition}`));
+      continue;
+    }
 
-  // Overall summary: without-context condition
-  compareAggregated(
-    "Without Context",
-    oldReport.summary.withoutContext,
-    newReport.summary.withoutContext,
-    oldReport.summary.deltas,
-    newReport.summary.deltas,
-  );
+    compareAggregated(
+      `Treatment: ${newSC.treatmentCondition}`,
+      oldSC.treatment,
+      newSC.treatment,
+      oldSC.deltas,
+      newSC.deltas,
+    );
+  }
 
   // Per-task comparison
   if (newReport.comparisons.length > 0) {
     console.log(pc.bold("\n  Per-Task Pass Rates"));
     console.log(pc.dim("  " + "─".repeat(72)));
-    console.log(pc.dim(`  ${"Task".padEnd(35)} ${"Old (w/o→w/)".padStart(16)} ${"New (w/o→w/)".padStart(16)}`));
+    console.log(pc.dim(`  ${"Task".padEnd(35)} ${"Old (base→treat)".padStart(18)} ${"New (base→treat)".padStart(18)}`));
     console.log(pc.dim("  " + "─".repeat(72)));
 
     for (const newRow of newReport.comparisons) {
-      const oldRow = oldReport.comparisons.find((r) => r.taskId === newRow.taskId);
+      const oldRow = oldReport.comparisons.find(
+        (r) => r.taskId === newRow.taskId && r.treatmentCondition === newRow.treatmentCondition,
+      );
       const oldStr = oldRow
-        ? `${(oldRow.withoutContext.passRate * 100).toFixed(0)}%→${(oldRow.withContext.passRate * 100).toFixed(0)}%`
+        ? `${(oldRow.baseline.passRate * 100).toFixed(0)}%→${(oldRow.treatment.passRate * 100).toFixed(0)}%`
         : "—";
-      const newStr = `${(newRow.withoutContext.passRate * 100).toFixed(0)}%→${(newRow.withContext.passRate * 100).toFixed(0)}%`;
-      console.log(`  ${newRow.taskId.padEnd(35)} ${oldStr.padStart(16)} ${newStr.padStart(16)}`);
+      const newStr = `${(newRow.baseline.passRate * 100).toFixed(0)}%→${(newRow.treatment.passRate * 100).toFixed(0)}%`;
+      console.log(`  ${newRow.taskId.padEnd(35)} ${oldStr.padStart(18)} ${newStr.padStart(18)}`);
     }
   }
 

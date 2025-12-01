@@ -44,6 +44,10 @@ export type ToolExecutor = (
   input: Record<string, unknown>,
 ) => Promise<ToolExecutionResult>;
 
+// ── Conditions ──
+
+export type Condition = "with-context" | "without-context" | "placebo-random" | "placebo-minimal";
+
 // ── Metrics ──
 
 export interface TurnMetrics {
@@ -56,7 +60,7 @@ export interface TurnMetrics {
 export interface SessionMetrics {
   taskId: string;
   repoId: string;
-  condition: "with-context" | "without-context";
+  condition: Condition;
   repetition: number;
 
   totalTokens: TokenUsage;
@@ -174,6 +178,8 @@ export interface StatisticalTest {
   significant: boolean;
   effectSize: number | null;
   effectSizeLabel: string | null;
+  adjustedPValue: number | null;
+  adjustedSignificant: boolean;
 }
 
 // ── Benchmark Config ──
@@ -189,7 +195,7 @@ export interface BenchmarkConfig {
   pricing: ModelPricing;
   repoFilter: string[];
   taskFilter: string[];
-  conditionFilter: ("with-context" | "without-context")[];
+  conditionFilter: Condition[];
   dryRun: boolean;
   verbose: boolean;
   outputDir: string;
@@ -271,15 +277,27 @@ export interface ComparisonRow {
   repoId: string;
   category: TaskCategory;
   difficulty: TaskDifficulty;
-  withContext: AggregatedMetrics;
-  withoutContext: AggregatedMetrics;
+  baselineCondition: Condition;
+  treatmentCondition: Condition;
+  baseline: AggregatedMetrics;
+  treatment: AggregatedMetrics;
   deltas: MetricDeltas;
 }
 
 export interface StratifiedComparison {
   label: string;
-  withContext: AggregatedMetrics;
-  withoutContext: AggregatedMetrics;
+  baselineCondition: Condition;
+  treatmentCondition: Condition;
+  baseline: AggregatedMetrics;
+  treatment: AggregatedMetrics;
+  deltas: MetricDeltas;
+}
+
+export interface SummaryComparison {
+  baselineCondition: Condition;
+  treatmentCondition: Condition;
+  baseline: AggregatedMetrics;
+  treatment: AggregatedMetrics;
   deltas: MetricDeltas;
 }
 
@@ -298,11 +316,7 @@ export interface BenchmarkReport {
   byDifficulty: StratifiedComparison[];
   /** Stratified by category */
   byCategory: StratifiedComparison[];
-  summary: {
-    withContext: AggregatedMetrics;
-    withoutContext: AggregatedMetrics;
-    deltas: MetricDeltas;
-  };
+  summary: SummaryComparison[];
 }
 
 // ── Checkpoint ──

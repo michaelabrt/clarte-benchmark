@@ -10,8 +10,9 @@ import {
   cliffsDelta,
   fisherExact,
   computeStatisticalTests,
+  benjaminiHochberg,
 } from "../stats.js";
-import type { SessionMetrics, TokenUsage, EvaluationResult } from "../types.js";
+import type { SessionMetrics, TokenUsage, EvaluationResult, StatisticalTest, Condition } from "../types.js";
 
 describe("medianOf", () => {
   it("returns 0 for empty array", () => {
@@ -99,6 +100,23 @@ describe("mannWhitneyU", () => {
     expect(result.pValue).toBeGreaterThan(0);
     expect(result.pValue).toBeLessThanOrEqual(1);
   });
+
+  it("uses exact test for small samples (n1=n2=5, fully separated)", () => {
+    const a = [1, 2, 3, 4, 5];
+    const b = [6, 7, 8, 9, 10];
+    const result = mannWhitneyU(a, b);
+    // U=0, exact p = 2/C(10,5) = 2/252 ≈ 0.00794
+    expect(result.u).toBe(0);
+    expect(result.pValue).toBeCloseTo(0.00794, 3);
+  });
+
+  it("uses exact test for overlapping small samples", () => {
+    const a = [1, 3, 5, 7, 9];
+    const b = [2, 4, 6, 8, 10];
+    const result = mannWhitneyU(a, b);
+    // Overlapping samples should give higher p-value
+    expect(result.pValue).toBeGreaterThan(0.05);
+  });
 });
 
 describe("wilcoxonSignedRank", () => {
@@ -121,10 +139,34 @@ describe("wilcoxonSignedRank", () => {
 });
 
 describe("bootstrapCI", () => {
-  it("returns null for fewer than 3 samples", () => {
+  it("returns null for fewer than 5 samples", () => {
     expect(bootstrapCI([])).toBeNull();
     expect(bootstrapCI([1])).toBeNull();
     expect(bootstrapCI([1, 2])).toBeNull();
+    expect(bootstrapCI([1, 2, 3])).toBeNull();
+    expect(bootstrapCI([1, 2, 3, 4])).toBeNull();
+  });
+
+  it("returns percentile CI for n=7 (small sample, no BCa)", () => {
+    const data = [2, 4, 6, 8, 10, 12, 14];
+    const ci = bootstrapCI(data);
+    expect(ci).not.toBeNull();
+    expect(ci!.level).toBe(0.95);
+    expect(ci!.lower).toBeLessThanOrEqual(ci!.upper);
+    // Median is 8, CI should contain it
+    expect(ci!.lower).toBeLessThanOrEqual(8);
+    expect(ci!.upper).toBeGreaterThanOrEqual(8);
+  });
+
+  it("returns BCa CI for n=12 (large sample)", () => {
+    const data = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const ci = bootstrapCI(data);
+    expect(ci).not.toBeNull();
+    expect(ci!.level).toBe(0.95);
+    expect(ci!.lower).toBeLessThanOrEqual(ci!.upper);
+    // Median is 6.5, CI should contain it
+    expect(ci!.lower).toBeLessThanOrEqual(6.5);
+    expect(ci!.upper).toBeGreaterThanOrEqual(6.5);
   });
 
   it("returns a valid confidence interval", () => {
@@ -297,9 +339,12 @@ describe("aggregateMetrics", () => {
     expect(result.ciCost!.level).toBe(0.95);
   });
 
-  it("returns null CIs for insufficient samples", () => {
+  it("returns null CIs for insufficient samples (n < 5)", () => {
     const result = aggregateMetrics([makeSession(), makeSession()]);
     expect(result.ciCost).toBeNull();
+    // n=4 should also return null
+    const result4 = aggregateMetrics([makeSession(), makeSession(), makeSession(), makeSession()]);
+    expect(result4.ciCost).toBeNull();
   });
 });
 
@@ -363,8 +408,89 @@ describe("computeDeltas", () => {
   });
 });
 
+function makeStatTest(pValue: number | null): StatisticalTest {
+  return {
+    pValue,
+    testName: "test",
+    significant: pValue != null && pValue < 0.05,
+    effectSize: null,
+    effectSizeLabel: null,
+    adjustedPValue: null,
+    adjustedSignificant: false,
+  };
+}
+
+describe("benjaminiHochberg", () => {
+  it("handles empty array", () => {
+    benjaminiHochberg([]);
+    // no error
+  });
+
+  it("adjusts p-values for 3 tests with known ordering", () => {
+    const tests = [
+      makeStatTest(0.01),
+      makeStatTest(0.04),
+      makeStatTest(0.03),
+    ];
+    benjaminiHochberg(tests);
+
+    // Sorted: 0.01 (rank 1), 0.03 (rank 2), 0.04 (rank 3)
+    // adj: 0.01*3/1=0.03, 0.03*3/2=0.045, 0.04*3/3=0.04
+    // Monotonicity backward: min(0.04, 0.04)=0.04, min(0.045, 0.04)=0.04, so: 0.03, 0.04, 0.04
+    expect(tests[0]!.adjustedPValue).toBeCloseTo(0.03, 5);
+    expect(tests[1]!.adjustedPValue).toBeCloseTo(0.04, 5);
+    expect(tests[2]!.adjustedPValue).toBeCloseTo(0.04, 5);
+
+    // All are below 0.05
+    expect(tests[0]!.adjustedSignificant).toBe(true);
+    expect(tests[1]!.adjustedSignificant).toBe(true);
+    expect(tests[2]!.adjustedSignificant).toBe(true);
+  });
+
+  it("handles null p-values (skipped)", () => {
+    const tests = [
+      makeStatTest(null),
+      makeStatTest(0.02),
+      makeStatTest(0.04),
+    ];
+    benjaminiHochberg(tests);
+
+    // Null p-value test should remain unchanged
+    expect(tests[0]!.adjustedPValue).toBeNull();
+    expect(tests[0]!.adjustedSignificant).toBe(false);
+
+    // Only 2 non-null tests, m=2
+    // Sorted: 0.02 (rank 1), 0.04 (rank 2)
+    // adj: 0.02*2/1=0.04, 0.04*2/2=0.04
+    expect(tests[1]!.adjustedPValue).toBeCloseTo(0.04, 5);
+    expect(tests[2]!.adjustedPValue).toBeCloseTo(0.04, 5);
+  });
+
+  it("caps adjusted p-values at 1.0", () => {
+    const tests = [
+      makeStatTest(0.8),
+      makeStatTest(0.9),
+    ];
+    benjaminiHochberg(tests);
+
+    expect(tests[0]!.adjustedPValue).toBeLessThanOrEqual(1.0);
+    expect(tests[1]!.adjustedPValue).toBeLessThanOrEqual(1.0);
+  });
+
+  it("sets significance flag correctly", () => {
+    const tests = [
+      makeStatTest(0.001),
+      makeStatTest(0.5),
+    ];
+    benjaminiHochberg(tests);
+
+    expect(tests[0]!.adjustedSignificant).toBe(true);
+    expect(tests[1]!.adjustedSignificant).toBe(false);
+  });
+});
+
 describe("computeStatisticalTests", () => {
-  it("runs tests for all metrics", () => {
+  it("runs tests for all metrics with new fields initialized", () => {
     const baseline = Array.from({ length: 10 }, () => makeSession({ totalCostUsd: 0.10 }));
     const treatment = Array.from({ length: 10 }, () => makeSession({ totalCostUsd: 0.05 }));
 
@@ -373,8 +499,12 @@ describe("computeStatisticalTests", () => {
     expect(tests["cost"]).toBeDefined();
     expect(tests["cost"]!.testName).toBe("Mann-Whitney U");
     expect(tests["cost"]!.effectSizeLabel).toBeDefined();
+    expect(tests["cost"]!.adjustedPValue).toBeNull();
+    expect(tests["cost"]!.adjustedSignificant).toBe(false);
     expect(tests["passRate"]).toBeDefined();
     expect(tests["passRate"]!.testName).toBe("Fisher's exact");
+    expect(tests["passRate"]!.adjustedPValue).toBeNull();
+    expect(tests["passRate"]!.adjustedSignificant).toBe(false);
   });
 
   it("detects significant cost difference", () => {

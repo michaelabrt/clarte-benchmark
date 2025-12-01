@@ -1,0 +1,7 @@
+{
+  "project": "medium-ts-api",
+  "language": "typescript",
+  "testFramework": "vitest",
+  "testCommand": "npx vitest run",
+  "typecheckCommand": "npx tsc --noEmit"
+}

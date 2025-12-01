@@ -2,6 +2,25 @@ import type { TaskDefinition } from "../types.js";
 
 export const TEST_WRITING_TASKS: TaskDefinition[] = [
   {
+    id: "medium-ts-api:test-posts-resource",
+    repoId: "medium-ts-api",
+    category: "test-writing",
+    difficulty: "medium",
+    prompt: `The posts API resource has no tests. Write comprehensive tests for it following the existing test patterns. Ensure all tests pass.`,
+    evaluators: [
+      {
+        type: "test-pass",
+        params: { command: "npx vitest run" },
+        description: "All tests pass",
+      },
+      {
+        type: "typecheck",
+        params: { command: "npx tsc --noEmit" },
+        description: "Project type-checks cleanly",
+      },
+    ],
+  },
+  {
     id: "tiny-ts-app:test-formatDate",
     repoId: "tiny-ts-app",
     category: "test-writing",

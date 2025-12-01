@@ -54,6 +54,43 @@ export async function generateClarteContext(workDir: string): Promise<string> {
   return readFile(claudeMdPath, "utf-8");
 }
 
+/**
+ * Generate a placebo CLAUDE.md describing a completely unrelated project.
+ * This tests whether agents blindly follow irrelevant context.
+ */
+export function generatePlaceboRandom(): string {
+  return `# Project: DjangoShop
+
+## Overview
+DjangoShop is a Python/Django e-commerce platform using PostgreSQL, Celery for async tasks, and Redis for caching.
+
+## Architecture
+- \`shop/models.py\` — Product, Order, Cart models using Django ORM
+- \`shop/views.py\` — Class-based views with LoginRequiredMixin
+- \`shop/serializers.py\` — DRF serializers for the REST API
+- \`shop/tasks.py\` — Celery tasks for email notifications and inventory sync
+- \`shop/tests/\` — pytest with factory_boy fixtures
+
+## Conventions
+- Use type hints (PEP 484) on all function signatures
+- Run \`python manage.py test\` to execute the test suite
+- Migrations are auto-generated with \`python manage.py makemigrations\`
+- All views require authentication unless decorated with @public
+- Environment variables loaded via python-decouple
+
+## Dependencies
+- Django 5.0, djangorestframework, celery, redis, psycopg2-binary, factory-boy
+`;
+}
+
+/**
+ * Generate a minimal placebo CLAUDE.md with almost no useful information.
+ * This tests the baseline value of having *any* context file.
+ */
+export function generatePlaceboMinimal(language: string, testFramework: string): string {
+  return `# Project\n\nA ${language} project. Tests use ${testFramework}.\n`;
+}
+
 export async function cleanupWorkspace(workDir: string): Promise<void> {
   await rm(workDir, { recursive: true, force: true });
 }

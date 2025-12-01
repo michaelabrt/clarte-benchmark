@@ -2,6 +2,25 @@ import type { TaskDefinition } from "../types.js";
 
 export const BUG_FIX_TASKS: TaskDefinition[] = [
   {
+    id: "medium-ts-api:bug-fix-retry",
+    repoId: "medium-ts-api",
+    category: "bug-fix",
+    difficulty: "medium",
+    prompt: `There is a bug in the retry utility. When a request fails and is retried, the first retry waits longer than expected. Find and fix the bug, then ensure all tests pass.`,
+    evaluators: [
+      {
+        type: "test-pass",
+        params: { command: "npx vitest run" },
+        description: "All tests pass after the fix",
+      },
+      {
+        type: "typecheck",
+        params: { command: "npx tsc --noEmit" },
+        description: "Project type-checks cleanly",
+      },
+    ],
+  },
+  {
     id: "tiny-ts-app:bug-fix-paginate",
     repoId: "tiny-ts-app",
     category: "bug-fix",

@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type {
   BenchmarkConfig,
+  Condition,
   TokenUsage,
   ToolCallRecord,
   ToolName,
@@ -29,7 +30,7 @@ interface AgentOptions {
   config: BenchmarkConfig;
   taskId: string;
   repoId: string;
-  condition: "with-context" | "without-context";
+  condition: Condition;
   repetition: number;
   evaluation: EvaluationResult;
   pricing: ModelPricing;

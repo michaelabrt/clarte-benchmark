@@ -6,7 +6,7 @@ import { SONNET_PRICING } from "./cost.js";
 import { runBenchmark } from "./runner.js";
 import { writeJsonReport, writeMarkdownReport } from "./reporter.js";
 import { ALL_TASKS } from "./tasks/index.js";
-import type { BenchmarkConfig } from "./types.js";
+import type { BenchmarkConfig, Condition } from "./types.js";
 
 const CLARTE_ROOT = resolve(import.meta.dirname, "../../clarte");
 
@@ -40,8 +40,8 @@ ${pc.bold("Options:")}
   --dry-run             Estimate costs without making API calls
   --repo <id>           Filter to specific repo(s) (repeatable)
   --task <id>           Filter to specific task(s) (repeatable)
-  --condition <c>       Filter: with-context | without-context
-  --repetitions <n>     Repetitions per combination (default: 5)
+  --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal
+  --repetitions <n>     Repetitions per combination (default: 15)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
   --seed <n>            Random seed for run order (default: random)
   --max-turns <n>       Max turns per task (default: 25)
@@ -68,7 +68,7 @@ async function main() {
       repo: { type: "string", multiple: true, default: [] },
       task: { type: "string", multiple: true, default: [] },
       condition: { type: "string", multiple: true, default: [] },
-      repetitions: { type: "string", default: "5" },
+      repetitions: { type: "string", default: "15" },
       "warmup-reps": { type: "string", default: "0" },
       seed: { type: "string" },
       "max-turns": { type: "string", default: "25" },
@@ -99,9 +99,9 @@ async function main() {
     process.exit(0);
   }
 
+  const validConditions = new Set<string>(["with-context", "without-context", "placebo-random", "placebo-minimal"]);
   const conditionFilter = (values.condition ?? []).filter(
-    (c): c is "with-context" | "without-context" =>
-      c === "with-context" || c === "without-context",
+    (c): c is Condition => validConditions.has(c),
   );
 
   const seed = values.seed !== undefined ? parseInt(values.seed, 10) : null;

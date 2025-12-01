@@ -2,6 +2,40 @@ import type { TaskDefinition } from "../types.js";
 
 export const ORIENTATION_TASKS: TaskDefinition[] = [
   {
+    id: "medium-ts-api:orientation",
+    repoId: "medium-ts-api",
+    category: "orientation",
+    difficulty: "easy",
+    prompt: `Explore this codebase and answer: 1) How is the API client structured? 2) What external dependencies are used? 3) How does error handling work? 4) What is the retry strategy? Write answers to ANSWERS.md.`,
+    evaluators: [
+      {
+        type: "file-exists",
+        params: { path: "ANSWERS.md" },
+        description: "ANSWERS.md was created",
+      },
+      {
+        type: "content-match",
+        params: {
+          path: "ANSWERS.md",
+          pattern: "zod|Zod",
+          shouldMatch: true,
+          description: "Identifies Zod as a dependency",
+        },
+        description: "Identifies Zod as a dependency",
+      },
+      {
+        type: "content-match",
+        params: {
+          path: "ANSWERS.md",
+          pattern: "retry|backoff",
+          shouldMatch: true,
+          description: "Describes the retry strategy",
+        },
+        description: "Describes the retry strategy",
+      },
+    ],
+  },
+  {
     id: "tiny-ts-app:orientation",
     repoId: "tiny-ts-app",
     category: "orientation",
