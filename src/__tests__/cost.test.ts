@@ -58,6 +58,7 @@ describe("estimateDryRunCost", () => {
     repoFilter: [],
     taskFilter: [],
     conditionFilter: ["with-context", "without-context"],
+    promptStyleFilter: [],
     dryRun: true,
     verbose: false,
     outputDir: "results",

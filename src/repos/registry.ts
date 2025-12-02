@@ -20,7 +20,7 @@ export const REPOS: RepoDefinition[] = [
   {
     id: "picocolors",
     gitUrl: "https://github.com/alexeyraspopov/picocolors.git",
-    pinnedCommit: "a2e9d2b67b8df2530060e8c29dad2e0e380d12dd",
+    pinnedCommit: "7249f8c5d4825550f70bc1ea98652639933d3bbd",
     fixturePath: null,
     language: "javascript",
     setupCommand: "npm install",

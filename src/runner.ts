@@ -81,6 +81,7 @@ function configHash(config: BenchmarkConfig): string {
     repoFilter: config.repoFilter,
     taskFilter: config.taskFilter,
     conditionFilter: config.conditionFilter,
+    promptStyleFilter: config.promptStyleFilter,
   });
   return createHash("sha256").update(key).digest("hex").slice(0, 16);
 }
@@ -177,6 +178,8 @@ export async function runBenchmark(
     if (config.taskFilter.length > 0 && !config.taskFilter.includes(t.id))
       return false;
     if (config.repoFilter.length > 0 && !config.repoFilter.includes(t.repoId))
+      return false;
+    if (config.promptStyleFilter.length > 0 && !config.promptStyleFilter.includes(t.promptStyle))
       return false;
     return true;
   });

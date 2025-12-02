@@ -6,7 +6,7 @@ import { SONNET_PRICING } from "./cost.js";
 import { runBenchmark } from "./runner.js";
 import { writeJsonReport, writeMarkdownReport } from "./reporter.js";
 import { ALL_TASKS } from "./tasks/index.js";
-import type { BenchmarkConfig, Condition } from "./types.js";
+import type { BenchmarkConfig, Condition, PromptStyle } from "./types.js";
 
 const CLARTE_ROOT = resolve(import.meta.dirname, "../../clarte");
 
@@ -41,6 +41,7 @@ ${pc.bold("Options:")}
   --repo <id>           Filter to specific repo(s) (repeatable)
   --task <id>           Filter to specific task(s) (repeatable)
   --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal
+  --prompt-style <s>    Filter: detailed | opaque (default: both)
   --repetitions <n>     Repetitions per combination (default: 15)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
   --seed <n>            Random seed for run order (default: random)
@@ -68,6 +69,7 @@ async function main() {
       repo: { type: "string", multiple: true, default: [] },
       task: { type: "string", multiple: true, default: [] },
       condition: { type: "string", multiple: true, default: [] },
+      "prompt-style": { type: "string", multiple: true, default: [] },
       repetitions: { type: "string", default: "15" },
       "warmup-reps": { type: "string", default: "0" },
       seed: { type: "string" },
@@ -93,7 +95,8 @@ async function main() {
     for (const task of ALL_TASKS) {
       const diff = task.difficulty.padEnd(6);
       const cat = task.category.padEnd(14);
-      console.log(`  ${pc.cyan(task.id.padEnd(35))} ${pc.dim(diff)} ${pc.dim(cat)} ${task.repoId}`);
+      const style = task.promptStyle.padEnd(8);
+      console.log(`  ${pc.cyan(task.id.padEnd(42))} ${pc.dim(diff)} ${pc.dim(cat)} ${pc.dim(style)} ${task.repoId}`);
     }
     console.log(`\n  Total: ${ALL_TASKS.length} tasks\n`);
     process.exit(0);
@@ -102,6 +105,11 @@ async function main() {
   const validConditions = new Set<string>(["with-context", "without-context", "placebo-random", "placebo-minimal"]);
   const conditionFilter = (values.condition ?? []).filter(
     (c): c is Condition => validConditions.has(c),
+  );
+
+  const validPromptStyles = new Set<string>(["detailed", "opaque"]);
+  const promptStyleFilter = (values["prompt-style"] ?? []).filter(
+    (s): s is PromptStyle => validPromptStyles.has(s),
   );
 
   const seed = values.seed !== undefined ? parseInt(values.seed, 10) : null;
@@ -118,6 +126,7 @@ async function main() {
     repoFilter: values.repo ?? [],
     taskFilter: values.task ?? [],
     conditionFilter,
+    promptStyleFilter,
     dryRun: values["dry-run"]!,
     verbose: values.verbose!,
     outputDir: values["output-dir"]!,

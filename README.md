@@ -81,6 +81,14 @@ Each combination is repeated multiple times (default: 5) with randomized conditi
 | `tiny-ts-app:refactor-date-format` | refactor | medium | Refactor to use `Intl.DateTimeFormat`, keep tests passing |
 | `tiny-ts-app:add-jsdoc` | cross-cutting | easy | Add JSDoc to all exports across multiple files |
 | `tiny-ts-app:code-review` | code-review | medium | Write a code review document identifying bugs and gaps |
+| `medium-ts-api:orientation` | orientation | easy | Explore a REST API client library, identify structure and dependencies |
+| `medium-ts-api:bug-fix-retry` | bug-fix | medium | Find and fix an off-by-one in exponential backoff retry logic |
+| `medium-ts-api:test-posts-resource` | test-writing | medium | Write tests for an untested API resource module |
+| `picocolors:orientation` | orientation | easy | Explore color lib, understand detection logic and nested formatting |
+| `picocolors:test-disabled-colors` | test-writing | medium | Test the `createColors(false)` disabled code path |
+| `picocolors:test-tty-detection` | test-writing | medium | Test TTY-based color detection (gap in existing test suite) |
+
+Each task has both a **detailed** variant (names files, functions, symptoms) and an **opaque** variant (deliberately vague — the agent must explore to find where to work). Use `--prompt-style detailed` or `--prompt-style opaque` to filter. Total: 26 tasks (13 detailed + 13 opaque).
 
 Each task has multiple evaluators (file existence, content matching, test execution, test count, function behavior, typecheck) to prevent false positives.
 
@@ -142,8 +150,9 @@ npm run bench -- --resume
 --dry-run             Estimate costs without making API calls
 --repo <id>           Filter to specific repo(s) (repeatable)
 --task <id>           Filter to specific task(s) (repeatable)
---condition <c>       Filter: with-context | without-context
---repetitions <n>     Repetitions per combination (default: 5)
+--condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal
+--prompt-style <s>    Filter: detailed | opaque (default: both)
+--repetitions <n>     Repetitions per combination (default: 15)
 --warmup-reps <n>     Warmup reps to discard (default: 0)
 --seed <n>            Random seed for run order (default: random)
 --max-turns <n>       Max turns per task (default: 25)
@@ -197,10 +206,10 @@ Each report includes system metadata (Node version, OS, CPU, memory), the Clart&
 ## Development
 
 ```bash
-npm test          # Unit tests (102 tests)
+npm test          # Unit tests (141 tests)
 npm run typecheck # Type checking
 ```
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for the full improvement plan. 24/40 items are implemented, covering all P0 items (statistical rigor) and most P1 items (experimental design, evaluators, agent fidelity). Remaining work is primarily content expansion (more fixtures, tasks, difficulty levels) and infrastructure (coverage evaluator, sandbox hardening, integration tests).
+See [ROADMAP.md](ROADMAP.md) for the full improvement plan. 29/52 items are implemented, covering all P0 items (statistical rigor) and most P1 items (experimental design, evaluators, agent fidelity). Key additions: opaque task prompts (2.8), placebo conditions (2.6), picocolors tasks (5.1). Remaining work is primarily content expansion (large fixture, more task categories) and infrastructure (coverage evaluator, sandbox hardening, integration tests).

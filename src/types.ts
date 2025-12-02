@@ -140,6 +140,8 @@ export type TaskCategory =
 
 export type TaskDifficulty = "easy" | "medium" | "hard";
 
+export type PromptStyle = "detailed" | "opaque";
+
 export interface TaskDefinition {
   id: string;
   repoId: string;
@@ -147,6 +149,7 @@ export interface TaskDefinition {
   prompt: string;
   evaluators: EvaluatorConfig[];
   difficulty: TaskDifficulty;
+  promptStyle: PromptStyle;
 }
 
 // ── Repos ──
@@ -196,6 +199,7 @@ export interface BenchmarkConfig {
   repoFilter: string[];
   taskFilter: string[];
   conditionFilter: Condition[];
+  promptStyleFilter: PromptStyle[];
   dryRun: boolean;
   verbose: boolean;
   outputDir: string;
