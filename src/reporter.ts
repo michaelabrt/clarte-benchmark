@@ -9,7 +9,9 @@ import type {
   SummaryComparison,
   ConfidenceInterval,
   Condition,
+  SessionMetrics,
 } from "./types.js";
+import { estimateCost } from "./cost.js";
 
 function reportBasename(report: BenchmarkReport): string {
   const version = report.clarteVersion.replace(/[^a-zA-Z0-9._-]/g, "");
@@ -71,6 +73,14 @@ export async function writeMarkdownReport(
   lines.push(renderSummaryTables(report.summary));
   lines.push("");
 
+  // Cost breakdown
+  if (report.sessions.length > 0) {
+    lines.push("## Cost Breakdown");
+    lines.push("");
+    lines.push(renderCostBreakdown(report.sessions, report.config.pricing));
+    lines.push("");
+  }
+
   // Per-task results
   if (report.comparisons.length > 0) {
     lines.push("## Per-Task Comparisons");
@@ -108,6 +118,43 @@ export async function writeMarkdownReport(
   }
   lines.push("");
 
+  // Per-session detail appendix
+  if (report.config.verbose) {
+    lines.push("## Session Detail Appendix");
+    lines.push("");
+    for (const s of report.sessions) {
+      lines.push(`### ${s.taskId} [${s.condition}] rep ${s.repetition}`);
+      lines.push("");
+      lines.push(`- Turns: ${s.turns} | Wasted: ${s.wastedTurns} | After last edit: ${s.turnsAfterLastEdit}`);
+      lines.push(`- First edit turn: ${s.firstEditTurn ?? "none"}`);
+      lines.push("");
+      lines.push("**Turn sequence:**");
+      lines.push("");
+      for (const t of s.turnDetails) {
+        const tools = t.toolCalls.map((tc) => `${tc.tool}${tc.targetPath ? `(${tc.targetPath})` : ""}`).join(", ");
+        lines.push(`${t.turnNumber}. [${t.durationMs.toFixed(0)}ms] ${tools || "(text only)"}`);
+      }
+      lines.push("");
+      lines.push("**Evaluator results:**");
+      lines.push("");
+      for (const c of s.evaluation.criteria) {
+        const icon = c.passed ? "PASS" : "FAIL";
+        lines.push(`- [${icon}] ${c.name}: ${c.message}`);
+      }
+      lines.push("");
+    }
+  }
+
+  // Limitations
+  lines.push("## Limitations");
+  lines.push("");
+  lines.push("- **Evaluator-based pass/fail**: Tasks are scored by automated evaluators (test-pass, typecheck, content-match, etc.). An agent may produce a correct solution that fails an evaluator check (e.g., different naming conventions) or pass all evaluators with a subtly incorrect solution.");
+  lines.push("- **Fixture representativeness**: Benchmark fixtures are small to medium TypeScript projects (≤5K LOC). Results may not generalize to larger codebases, other languages, or different project structures.");
+  lines.push("- **Tool surface**: The benchmark agent has 6 tools (read, write, edit, glob, grep, bash) compared to Claude Code's 15+. Results may not generalize to the full tool set.");
+  lines.push("- **Cache hit rate**: Excluded from comparison tables because it reflects API prompt caching behavior and scheduling order, not agent strategy. Per-session values are shown in the Session Details table for reference.");
+  lines.push("- **Paired design**: Statistical tests use paired Wilcoxon signed-rank when sessions can be matched by taskId + repetition. Unpaired comparisons fall back to Mann-Whitney U, which has less statistical power at the same sample size.");
+  lines.push("");
+
   await writeFile(filepath, lines.join("\n"), "utf-8");
   return filepath;
 }
@@ -118,6 +165,10 @@ function conditionLabel(c: Condition): string {
     case "without-context": return "Without Context";
     case "placebo-random": return "Placebo (Random)";
     case "placebo-minimal": return "Placebo (Minimal)";
+    case "stale-context": return "Stale Context";
+    case "misleading-context": return "Misleading Context";
+    case "with-diff-context": return "With Diff Context";
+    case "with-brief-context": return "With Brief Context";
   }
 }
 
@@ -172,9 +223,6 @@ function renderSummaryTable(summary: SummaryComparison): string {
   row("Exploration calls (median)", String(wo.medianExplorationCalls), String(wc.medianExplorationCalls), d.explorationCallsDelta, null, "explorationCalls");
   row("Editing calls (median)", String(wo.medianEditingCalls), String(wc.medianEditingCalls), d.editingCallsDelta, null, "editingCalls");
 
-  lines.push(
-    `| Cache hit rate (median) | ${(wo.medianCacheHitRate * 100).toFixed(0)}% | ${(wc.medianCacheHitRate * 100).toFixed(0)}% | ${fmtAbsDelta(d.cacheHitRateDelta)} | — | — | — | — |`,
-  );
   const durTest = tests["duration"];
   const { pStr: durPStr, pAdjStr: durPAdjStr } = fmtP(durTest);
   const durSig = minN >= 10 && durTest?.adjustedSignificant ? " *" : "";
@@ -206,7 +254,7 @@ function renderSummaryTable(summary: SummaryComparison): string {
     lines.push(`| Cost | $${wo.iqrTotalCost.toFixed(4)} | $${wc.iqrTotalCost.toFixed(4)} |`);
     lines.push(`| Turns | ${wo.iqrTurns.toFixed(1)} | ${wc.iqrTurns.toFixed(1)} |`);
     lines.push(`| Duration | ${wo.iqrDurationMs.toFixed(0)}ms | ${wc.iqrDurationMs.toFixed(0)}ms |`);
-    lines.push(`| Cache hit rate | ${(wo.iqrCacheHitRate * 100).toFixed(1)}% | ${(wc.iqrCacheHitRate * 100).toFixed(1)}% |`);
+    // Cache hit rate excluded from IQR — it reflects scheduling/timing, not agent behavior
   }
 
   if (lowN) {
@@ -261,6 +309,34 @@ function renderStratifiedTable(rows: StratifiedComparison[]): string {
       `| ${row.label} | ${conditionLabel(row.treatmentCondition)} | ${row.baseline.sampleSize} | ${row.treatment.sampleSize} | ${fmtDelta(row.deltas.costDelta)}${sigMarker} | ${pStr} | ${pAdjStr} | ${effStr} | ${fmtDelta(row.deltas.turnsDelta)} | ${fmtDelta(row.deltas.durationDelta)} | ${fmtAbsDelta(row.deltas.passRateDelta)} |`,
     );
   }
+
+  return lines.join("\n");
+}
+
+function renderCostBreakdown(sessions: SessionMetrics[], pricing: import("./types.js").ModelPricing): string {
+  const lines: string[] = [];
+  let totalInput = 0, totalOutput = 0, totalCacheWrite = 0, totalCacheRead = 0;
+
+  for (const s of sessions) {
+    totalInput += s.totalTokens.inputTokens;
+    totalOutput += s.totalTokens.outputTokens;
+    totalCacheWrite += s.totalTokens.cacheCreationTokens;
+    totalCacheRead += s.totalTokens.cacheReadTokens;
+  }
+
+  const inputCost = (totalInput * pricing.inputPerMTok) / 1_000_000;
+  const outputCost = (totalOutput * pricing.outputPerMTok) / 1_000_000;
+  const cacheWriteCost = (totalCacheWrite * pricing.cacheWritePerMTok) / 1_000_000;
+  const cacheReadCost = (totalCacheRead * pricing.cacheReadPerMTok) / 1_000_000;
+  const totalCost = inputCost + outputCost + cacheWriteCost + cacheReadCost;
+
+  lines.push("| Component | Tokens | Cost | % of Total |");
+  lines.push("|-----------|--------|------|------------|");
+  lines.push(`| Input | ${totalInput.toLocaleString()} | $${inputCost.toFixed(4)} | ${totalCost > 0 ? ((inputCost / totalCost) * 100).toFixed(1) : "0"}% |`);
+  lines.push(`| Output | ${totalOutput.toLocaleString()} | $${outputCost.toFixed(4)} | ${totalCost > 0 ? ((outputCost / totalCost) * 100).toFixed(1) : "0"}% |`);
+  lines.push(`| Cache Write | ${totalCacheWrite.toLocaleString()} | $${cacheWriteCost.toFixed(4)} | ${totalCost > 0 ? ((cacheWriteCost / totalCost) * 100).toFixed(1) : "0"}% |`);
+  lines.push(`| Cache Read | ${totalCacheRead.toLocaleString()} | $${cacheReadCost.toFixed(4)} | ${totalCost > 0 ? ((cacheReadCost / totalCost) * 100).toFixed(1) : "0"}% |`);
+  lines.push(`| **Total** | — | **$${totalCost.toFixed(4)}** | 100% |`);
 
   return lines.join("\n");
 }

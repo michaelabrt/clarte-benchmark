@@ -59,6 +59,7 @@ describe("estimateDryRunCost", () => {
     taskFilter: [],
     conditionFilter: ["with-context", "without-context"],
     promptStyleFilter: [],
+    cacheCooldownMs: 0,
     dryRun: true,
     verbose: false,
     outputDir: "results",

@@ -1,4 +1,4 @@
-import { readFile, writeFile, rm } from "node:fs/promises";
+import { readFile, writeFile, rm, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import os from "node:os";
@@ -25,7 +25,12 @@ import {
   generateClarteContext,
   generatePlaceboRandom,
   generatePlaceboMinimal,
+  generateStaleContext,
+  generateMisleadingContext,
+  generateClarteDiffContext,
+  generateClarteBriefContext,
   cleanupWorkspace,
+  removeClarteArtifacts,
 } from "./repos/index.js";
 import { runAgent } from "./agent.js";
 import { runEvaluators } from "./evaluators/index.js";
@@ -38,6 +43,7 @@ import {
   emptyDeltas,
   benjaminiHochberg,
 } from "./stats.js";
+import { computeFixtureChecksum } from "./checksum.js";
 import type { StatisticalTest } from "./types.js";
 
 // ── Retry ──
@@ -72,7 +78,8 @@ async function withRetry<T>(
 
 // ── Checkpointing ──
 
-function configHash(config: BenchmarkConfig): string {
+/** @internal Exported for testing */
+export function configHash(config: BenchmarkConfig): string {
   const key = JSON.stringify({
     model: config.model,
     maxTurns: config.maxTurns,
@@ -94,7 +101,9 @@ async function saveCheckpoint(
   outputDir: string,
   data: CheckpointData,
 ): Promise<void> {
-  await writeFile(checkpointPath(outputDir), JSON.stringify(data, null, 2), "utf-8");
+  const tmpPath = checkpointPath(outputDir) + ".tmp";
+  await writeFile(tmpPath, JSON.stringify(data, null, 2), "utf-8");
+  await rename(tmpPath, checkpointPath(outputDir));
 }
 
 async function loadCheckpoint(
@@ -155,6 +164,50 @@ function shuffleArray<T>(arr: T[], seed: number | null): T[] {
     [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
   }
   return shuffled;
+}
+
+// ── Signal Handling ──
+
+let currentWorkDir: string | null = null;
+let signalHandlersRegistered = false;
+
+function registerSignalHandlers(
+  config: BenchmarkConfig,
+  getSessions: () => SessionMetrics[],
+): void {
+  if (signalHandlersRegistered) return;
+  signalHandlersRegistered = true;
+
+  const handler = async (signal: string) => {
+    console.log(pc.yellow(`\n  Received ${signal} — saving checkpoint and cleaning up...`));
+    try {
+      const sessions = getSessions();
+      if (sessions.length > 0) {
+        await saveCheckpoint(config.outputDir, {
+          sessions,
+          nextTaskIndex: 0,
+          nextConditionIndex: 0,
+          nextRepetition: 1,
+          savedAt: new Date().toISOString(),
+          configHash: configHash(config),
+        });
+        console.log(pc.green(`  Checkpoint saved (${sessions.length} sessions).`));
+      }
+    } catch {
+      // Best-effort save
+    }
+    try {
+      if (currentWorkDir) {
+        await cleanupWorkspace(currentWorkDir);
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+    process.exit(1);
+  };
+
+  process.on("SIGINT", () => void handler("SIGINT"));
+  process.on("SIGTERM", () => void handler("SIGTERM"));
 }
 
 // ── Benchmark Runner ──
@@ -219,6 +272,7 @@ export async function runBenchmark(
       gitSha,
       config,
       systemMetadata,
+      fixtureChecksums: {},
       sessions: [],
       skippedSessions: 0,
       comparisons: [],
@@ -228,7 +282,22 @@ export async function runBenchmark(
     };
   }
 
+  // Compute fixture checksums for reproducibility
+  const fixtureChecksums: Record<string, string> = {};
+  const fixtureRepos = REPOS.filter((r) => r.fixturePath !== null);
+  for (const repo of fixtureRepos) {
+    try {
+      fixtureChecksums[repo.id] = await computeFixtureChecksum(repo.fixturePath!);
+    } catch {
+      fixtureChecksums[repo.id] = "error";
+    }
+  }
+
   const totalReps = config.warmupReps + config.repetitions;
+
+  // Register signal handlers for graceful shutdown
+  registerSignalHandlers(config, () => sessions);
+
   console.log(pc.bold(`\nBenchmark: ${tasks.length} tasks × ${conditions.length} conditions × ${config.repetitions} reps`));
   if (config.warmupReps > 0) {
     console.log(pc.dim(`  (${config.warmupReps} warmup rep(s) will be discarded)`));
@@ -303,6 +372,7 @@ export async function runBenchmark(
 
   const totalScheduled = schedule.length - scheduleStart;
   let completed = 0;
+  const sessionDurations: number[] = [];
 
   for (let si = scheduleStart; si < schedule.length; si++) {
     const unit = schedule[si]!;
@@ -320,18 +390,30 @@ export async function runBenchmark(
     completed++;
     const progress = `[${completed}/${totalScheduled}]`;
 
+    // ETA calculation
+    let etaStr = "";
+    if (sessionDurations.length > 0) {
+      const avgMs = sessionDurations.reduce((a, b) => a + b, 0) / sessionDurations.length;
+      const remaining = totalScheduled - completed;
+      const etaMs = avgMs * remaining;
+      const etaMins = Math.ceil(etaMs / 60_000);
+      etaStr = etaMins > 0 ? ` ETA: ~${etaMins}m` : "";
+    }
+
     if (unit.isWarmup) {
-      console.log(pc.dim(`${progress} ▸ ${label} (discarded)`));
+      console.log(pc.dim(`${progress} ▸ ${label} (discarded)${etaStr}`));
     } else {
-      console.log(pc.cyan(`${progress} ▸ ${label}`));
+      console.log(pc.cyan(`${progress} ▸ ${label}${etaStr}`));
     }
 
     let workDir: string | null = null;
+    const runStart = performance.now();
     try {
       const setupStart = performance.now();
 
       // Prepare fresh workspace
       workDir = await prepareWorkspace(repo);
+      currentWorkDir = workDir;
 
       // Run setup command if specified
       if (repo.setupCommand) {
@@ -359,7 +441,39 @@ export async function runBenchmark(
         contextContent = generatePlaceboRandom();
       } else if (condition === "placebo-minimal") {
         contextContent = generatePlaceboMinimal(repo.language, "vitest");
+      } else if (condition === "stale-context") {
+        contextContent = generateStaleContext(repo.language);
+      } else if (condition === "misleading-context") {
+        contextContent = generateMisleadingContext(repo.language);
+      } else if (condition === "with-diff-context") {
+        if (config.verbose) {
+          console.log(pc.dim("  Generating clarte diff context..."));
+        }
+        try {
+          contextContent = await generateClarteDiffContext(workDir);
+        } catch (err) {
+          console.log(pc.red(`  SKIP: clarte --diff failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) skippedSessions++;
+          console.log();
+          continue;
+        }
+      } else if (condition === "with-brief-context") {
+        if (config.verbose) {
+          console.log(pc.dim("  Generating clarte brief context..."));
+        }
+        try {
+          contextContent = await generateClarteBriefContext(workDir);
+        } catch (err) {
+          console.log(pc.red(`  SKIP: clarte brief failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) skippedSessions++;
+          console.log();
+          continue;
+        }
       }
+
+      // Remove any Clarté artifacts so the agent cannot read them directly
+      // (context is injected via system prompt, not filesystem)
+      await removeClarteArtifacts(workDir);
 
       const setupDurationMs = performance.now() - setupStart;
 
@@ -370,10 +484,10 @@ export async function runBenchmark(
         console.log(pc.dim("  Running agent..."));
       }
 
-      const currentWorkDir = workDir;
+      const agentWorkDir = workDir;
       const session = await withRetry(
         () => runAgent({
-          workspaceDir: currentWorkDir,
+          workspaceDir: agentWorkDir,
           taskPrompt: task.prompt,
           contextContent,
           config,
@@ -428,8 +542,22 @@ export async function runBenchmark(
       if (!unit.isWarmup) skippedSessions++;
       console.log();
     } finally {
+      sessionDurations.push(performance.now() - runStart);
       if (workDir) {
         await cleanupWorkspace(workDir);
+        currentWorkDir = null;
+      }
+    }
+
+    // Cache cooldown: sleep between runs to let API-side caches expire
+    if (config.cacheCooldownMs > 0 && si < schedule.length - 1) {
+      const next = schedule[si + 1];
+      // Only sleep when switching conditions for the same task
+      if (next && next.taskIdx === unit.taskIdx && next.condIdx !== unit.condIdx) {
+        if (config.verbose) {
+          console.log(pc.dim(`  Cache cooldown: ${config.cacheCooldownMs}ms`));
+        }
+        await new Promise((r) => setTimeout(r, config.cacheCooldownMs));
       }
     }
   }
@@ -473,6 +601,7 @@ export async function runBenchmark(
     gitSha,
     config,
     systemMetadata,
+    fixtureChecksums,
     sessions,
     skippedSessions,
     comparisons,
@@ -482,7 +611,8 @@ export async function runBenchmark(
   };
 }
 
-function buildComparisons(
+/** @internal Exported for testing */
+export function buildComparisons(
   sessions: SessionMetrics[],
   tasks: typeof ALL_TASKS,
   baselineCondition: Condition,
@@ -524,7 +654,8 @@ function buildComparisons(
   return rows;
 }
 
-function buildStratifiedByDifficulty(
+/** @internal Exported for testing */
+export function buildStratifiedByDifficulty(
   sessions: SessionMetrics[],
   tasks: typeof ALL_TASKS,
   baselineCondition: Condition,
@@ -561,7 +692,8 @@ function buildStratifiedByDifficulty(
   return results;
 }
 
-function buildStratifiedByCategory(
+/** @internal Exported for testing */
+export function buildStratifiedByCategory(
   sessions: SessionMetrics[],
   tasks: typeof ALL_TASKS,
   baselineCondition: Condition,
@@ -598,7 +730,8 @@ function buildStratifiedByCategory(
   return results;
 }
 
-function buildSummary(
+/** @internal Exported for testing */
+export function buildSummary(
   sessions: SessionMetrics[],
   baselineCondition: Condition,
   treatmentConditions: Condition[],

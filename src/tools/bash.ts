@@ -48,13 +48,32 @@ const EXECUTION_PATTERNS = [
   /\bcargo\s+(build|run)\b/,
 ];
 
+/** Strip quoted strings to avoid false positives in pattern matching */
+function stripQuotedStrings(command: string): string {
+  return command
+    .replace(/"(?:[^"\\]|\\.)*"/g, '""')
+    .replace(/'[^']*'/g, "''");
+}
+
+/** Extract the first command before pipes, && or ; */
+function getFirstCommand(command: string): string {
+  const stripped = stripQuotedStrings(command);
+  const match = stripped.match(/^([^|;&]+)/);
+  return match?.[1]?.trim() ?? command;
+}
+
 /** Classify a bash command into the appropriate tool category. */
 function classifyBashCommand(command: string): ToolCategory {
+  const stripped = stripQuotedStrings(command);
+  const first = getFirstCommand(command);
+
+  // Check execution patterns against full command (to catch piped test commands)
   for (const pattern of EXECUTION_PATTERNS) {
-    if (pattern.test(command)) return "execution";
+    if (pattern.test(stripped) || pattern.test(first)) return "execution";
   }
+  // Check editing patterns against first command to avoid false positives from quoted strings
   for (const pattern of EDITING_PATTERNS) {
-    if (pattern.test(command)) return "editing";
+    if (pattern.test(first)) return "editing";
   }
   return "exploration";
 }

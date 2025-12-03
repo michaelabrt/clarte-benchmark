@@ -46,7 +46,15 @@ export type ToolExecutor = (
 
 // ── Conditions ──
 
-export type Condition = "with-context" | "without-context" | "placebo-random" | "placebo-minimal";
+export type Condition =
+  | "with-context"
+  | "without-context"
+  | "placebo-random"
+  | "placebo-minimal"
+  | "stale-context"
+  | "misleading-context"
+  | "with-diff-context"
+  | "with-brief-context";
 
 // ── Metrics ──
 
@@ -89,6 +97,13 @@ export interface SessionMetrics {
   /** Fraction of input tokens served from cache: cacheRead / (cacheRead + input) */
   cacheHitRate: number;
 
+  /** Turns with no edit and no new unique file read */
+  wastedTurns: number;
+  /** Number of turns after the last edit turn */
+  turnsAfterLastEdit: number;
+  /** Peak cumulative input tokens seen in a single API call */
+  peakInputTokens: number;
+
   evaluation: EvaluationResult;
   model: string;
 }
@@ -113,7 +128,9 @@ export type EvaluatorType =
   | "test-pass"
   | "test-count"
   | "function-behavior"
-  | "typecheck";
+  | "typecheck"
+  | "coverage-minimum"
+  | "diff-check";
 
 export interface EvaluatorConfig {
   type: EvaluatorType;
@@ -129,7 +146,6 @@ export type Evaluator = (
 // ── Tasks ──
 
 export type TaskCategory =
-  | "orientation"
   | "bug-fix"
   | "add-function"
   | "add-feature"
@@ -200,6 +216,8 @@ export interface BenchmarkConfig {
   taskFilter: string[];
   conditionFilter: Condition[];
   promptStyleFilter: PromptStyle[];
+  /** Milliseconds to wait between condition switches for cache cooldown (0 to disable) */
+  cacheCooldownMs: number;
   dryRun: boolean;
   verbose: boolean;
   outputDir: string;
@@ -235,6 +253,8 @@ export interface AggregatedMetrics {
   medianRedundantFileReads: number;
   medianCacheHitRate: number;
   medianScore: number;
+  medianWastedTurns: number;
+  medianTurnsAfterLastEdit: number;
   passRate: number;
 
   /** Interquartile ranges */
@@ -313,6 +333,8 @@ export interface BenchmarkReport {
   gitSha: string;
   config: BenchmarkConfig;
   systemMetadata: SystemMetadata;
+  /** SHA-256 checksums of fixture source files at run time */
+  fixtureChecksums: Record<string, string>;
   sessions: SessionMetrics[];
   skippedSessions: number;
   comparisons: ComparisonRow[];

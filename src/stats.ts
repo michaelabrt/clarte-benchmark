@@ -160,6 +160,9 @@ export function mannWhitneyU(
 /**
  * Wilcoxon signed-rank test for paired samples.
  * Requires arrays of equal length. Pairs with zero difference are excluded.
+ *
+ * Used by computeStatisticalTests for paired comparisons when sessions can be
+ * matched by taskId + repetition (>= 5 pairs). Falls back to Mann-Whitney U otherwise.
  */
 export function wilcoxonSignedRank(
   a: number[],
@@ -457,6 +460,8 @@ export function aggregateMetrics(sessions: SessionMetrics[]): AggregatedMetrics 
   const filesNotEdited = sessions.map((s) => s.filesReadButNeverEdited);
   const redundant = sessions.map((s) => s.redundantFileReads);
   const cacheRates = sessions.map((s) => s.cacheHitRate);
+  const wasted = sessions.map((s) => s.wastedTurns);
+  const turnsAfterEdit = sessions.map((s) => s.turnsAfterLastEdit);
   const scores = sessions.map((s) => s.evaluation.score);
   const passCount = sessions.filter((s) => s.evaluation.passed).length;
 
@@ -477,6 +482,8 @@ export function aggregateMetrics(sessions: SessionMetrics[]): AggregatedMetrics 
     medianRedundantFileReads: medianOf(redundant),
     medianCacheHitRate: medianOf(cacheRates),
     medianScore: medianOf(scores),
+    medianWastedTurns: medianOf(wasted),
+    medianTurnsAfterLastEdit: medianOf(turnsAfterEdit),
     passRate: passCount / sessions.length,
 
     iqrInputTokens: iqrOf(inputTokens),
@@ -528,8 +535,44 @@ export function computeDeltas(
 }
 
 /**
+ * Build paired arrays by matching baseline and treatment sessions on taskId + repetition.
+ * Returns arrays of equal length where pairedBaseline[i] and pairedTreatment[i] share
+ * the same taskId and repetition number.
+ */
+function matchPairs(
+  baselineSessions: SessionMetrics[],
+  treatmentSessions: SessionMetrics[],
+): { pairedBaseline: SessionMetrics[]; pairedTreatment: SessionMetrics[] } {
+  const treatmentMap = new Map<string, SessionMetrics>();
+  for (const s of treatmentSessions) {
+    treatmentMap.set(`${s.taskId}:${s.repetition}`, s);
+  }
+
+  const pairedBaseline: SessionMetrics[] = [];
+  const pairedTreatment: SessionMetrics[] = [];
+
+  for (const bs of baselineSessions) {
+    const key = `${bs.taskId}:${bs.repetition}`;
+    const ts = treatmentMap.get(key);
+    if (ts) {
+      pairedBaseline.push(bs);
+      pairedTreatment.push(ts);
+    }
+  }
+
+  return { pairedBaseline, pairedTreatment };
+}
+
+/** Minimum number of matched pairs required to use Wilcoxon signed-rank test. */
+const MIN_PAIRS_FOR_WILCOXON = 5;
+
+/**
  * Run statistical tests on raw session data for a paired comparison.
  * Call this with the raw session arrays, not aggregated metrics.
+ *
+ * When sessions can be matched by taskId + repetition (>= 5 pairs),
+ * uses Wilcoxon signed-rank (paired test). Falls back to Mann-Whitney U
+ * (unpaired test) when fewer than 5 pairs can be matched.
  */
 export function computeStatisticalTests(
   baselineSessions: SessionMetrics[],
@@ -547,28 +590,50 @@ export function computeStatisticalTests(
     { name: "duration", extract: (s) => s.totalDurationMs },
   ];
 
+  // Attempt to pair sessions by taskId + repetition
+  const { pairedBaseline, pairedTreatment } = matchPairs(baselineSessions, treatmentSessions);
+  const usePaired = pairedBaseline.length >= MIN_PAIRS_FOR_WILCOXON;
+
   const baseVals = (fn: (s: SessionMetrics) => number) => baselineSessions.map(fn);
   const treatVals = (fn: (s: SessionMetrics) => number) => treatmentSessions.map(fn);
+  const pairedBaseVals = (fn: (s: SessionMetrics) => number) => pairedBaseline.map(fn);
+  const pairedTreatVals = (fn: (s: SessionMetrics) => number) => pairedTreatment.map(fn);
 
   for (const m of metrics) {
     const bv = baseVals(m.extract);
     const tv = treatVals(m.extract);
-
-    const mwu = mannWhitneyU(bv, tv);
     const cd = cliffsDelta(bv, tv);
 
-    tests[m.name] = {
-      pValue: mwu.pValue,
-      testName: "Mann-Whitney U",
-      significant: mwu.pValue < 0.05,
-      effectSize: cd.delta,
-      effectSizeLabel: cd.label,
-      adjustedPValue: null,
-      adjustedSignificant: false,
-    };
+    if (usePaired) {
+      const pbv = pairedBaseVals(m.extract);
+      const ptv = pairedTreatVals(m.extract);
+      const wsr = wilcoxonSignedRank(pbv, ptv);
+
+      tests[m.name] = {
+        pValue: wsr.pValue,
+        testName: "Wilcoxon signed-rank",
+        significant: wsr.pValue < 0.05,
+        effectSize: cd.delta,
+        effectSizeLabel: cd.label,
+        adjustedPValue: null,
+        adjustedSignificant: false,
+      };
+    } else {
+      const mwu = mannWhitneyU(bv, tv);
+
+      tests[m.name] = {
+        pValue: mwu.pValue,
+        testName: "Mann-Whitney U",
+        significant: mwu.pValue < 0.05,
+        effectSize: cd.delta,
+        effectSizeLabel: cd.label,
+        adjustedPValue: null,
+        adjustedSignificant: false,
+      };
+    }
   }
 
-  // Pass rate: Fisher's exact test
+  // Pass rate: Fisher's exact test (binary outcome, not suited for paired test)
   const basePass = baselineSessions.filter((s) => s.evaluation.passed).length;
   const treatPass = treatmentSessions.filter((s) => s.evaluation.passed).length;
   const fisher = fisherExact(
@@ -605,6 +670,8 @@ export function emptyAggregatedMetrics(): AggregatedMetrics {
     medianRedundantFileReads: 0,
     medianCacheHitRate: 0,
     medianScore: 0,
+    medianWastedTurns: 0,
+    medianTurnsAfterLastEdit: 0,
     passRate: 0,
     iqrInputTokens: 0,
     iqrOutputTokens: 0,

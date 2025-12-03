@@ -7,7 +7,7 @@ export async function evaluate(
   params: Record<string, unknown>,
 ): Promise<EvaluationCriterion> {
   const command = (params["command"] as string) ?? "npx vitest run";
-  const minTests = (params["minTests"] as number) ?? 1;
+  const minTests = (params["minimum"] as number) ?? (params["minTests"] as number) ?? 1;
   const description =
     (params["description"] as string) ?? `test-count: at least ${minTests} tests pass`;
   const absWorkDir = resolve(workDir);

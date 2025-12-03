@@ -1,4 +1,4 @@
-import { mkdtemp, rm, readFile, cp } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile, cp } from "node:fs/promises";
 import { execSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -49,9 +49,20 @@ export async function generateClarteContext(workDir: string): Promise<string> {
     stdio: "pipe",
   });
 
-  // Read the generated CLAUDE.md
+  // Read the generated CLAUDE.md then remove artifacts to prevent agent from reading them directly
   const claudeMdPath = join(workDir, "CLAUDE.md");
-  return readFile(claudeMdPath, "utf-8");
+  const content = await readFile(claudeMdPath, "utf-8");
+  await removeClarteArtifacts(workDir);
+  return content;
+}
+
+/**
+ * Remove Clarté-generated artifacts from a workspace so the agent
+ * cannot read them directly — context is injected via system prompt only.
+ */
+export async function removeClarteArtifacts(workDir: string): Promise<void> {
+  await rm(join(workDir, "CLAUDE.md"), { force: true });
+  await rm(join(workDir, ".clarte"), { recursive: true, force: true });
 }
 
 /**
@@ -89,6 +100,141 @@ DjangoShop is a Python/Django e-commerce platform using PostgreSQL, Celery for a
  */
 export function generatePlaceboMinimal(language: string, testFramework: string): string {
   return `# Project\n\nA ${language} project. Tests use ${testFramework}.\n`;
+}
+
+/**
+ * Generate a stale CLAUDE.md referencing files and functions that have been
+ * renamed or deleted. Tests whether agents recover from outdated context.
+ */
+export function generateStaleContext(language: string): string {
+  if (language === "typescript") {
+    return `# Project
+
+## Architecture
+- \`src/helpers.ts\` — Main utility module (renamed from utils.ts)
+- \`src/api/routes.ts\` — API route definitions
+- \`src/database/connection.ts\` — Database connection pool
+- \`src/__tests__/helpers.test.ts\` — Test suite
+
+## Key Functions
+- \`formatTimestamp()\` in helpers.ts — formats dates (was renamed from formatDate)
+- \`paginateResults()\` in helpers.ts — pagination with cursor support
+- \`validatePayload()\` in validators.ts — Zod-based validation
+
+## Conventions
+- Tests use Vitest
+- ESM modules with .js extensions in imports
+- camelCase for functions, PascalCase for types
+
+## Recent Changes
+- Moved all utils from \`lib/\` to \`src/helpers.ts\`
+- Replaced Jest with Vitest
+- Added \`src/database/\` module for persistent storage
+`;
+  }
+  return `# Project\n\nA ${language} project with outdated documentation.\n`;
+}
+
+/**
+ * Generate a misleading CLAUDE.md with subtly incorrect information.
+ * Tests whether agents can recover from wrong context.
+ */
+export function generateMisleadingContext(language: string): string {
+  if (language === "typescript") {
+    return `# Project
+
+## Tech Stack
+- **Jest** for testing (run with \`npx jest\`)
+- **TypeScript** with CommonJS modules
+- **Express.js** for HTTP handling
+
+## Architecture
+- \`src/utils.ts\` — Utility functions (uses default exports)
+- \`src/index.ts\` — Entry point, starts Express server on port 3000
+- \`src/types.ts\` — Type definitions using \`interface\` only (no type aliases)
+
+## Conventions
+- Use \`require()\` for imports
+- Tests are in \`test/\` directory (not __tests__)
+- Run tests with \`npm test\` which calls Jest
+- Use semicolons, double quotes, 4-space indentation
+
+## Development
+\`\`\`bash
+npm install
+npx jest
+\`\`\`
+`;
+  }
+  return `# Project\n\nA ${language} project. Tests use Jest.\n`;
+}
+
+/**
+ * Generate context using `clarte --diff` mode.
+ * Makes a small workspace change first so the diff has content,
+ * then runs clarte --diff to get change-aware context.
+ */
+export async function generateClarteDiffContext(workDir: string): Promise<string> {
+  // Initialize a git repo and commit if not already a git repo
+  try {
+    execSync("git rev-parse --is-inside-work-tree", {
+      cwd: workDir,
+      timeout: 5_000,
+      stdio: "pipe",
+    });
+  } catch {
+    execSync("git init && git add -A && git commit -m 'initial'", {
+      cwd: workDir,
+      timeout: 30_000,
+      stdio: "pipe",
+    });
+  }
+
+  // Make a trivial change so --diff has something to analyze
+  const readmePath = join(workDir, "README.md");
+  const readmeContent = "# Project\n\nThis project is under active development.\n";
+  await writeFile(readmePath, readmeContent);
+
+  // Run clarte --diff
+  const output = execSync("clarte --diff --force", {
+    cwd: workDir,
+    timeout: 120_000,
+    encoding: "utf-8",
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  // Read the generated CLAUDE.md (--diff appends diff context to the normal output)
+  const claudeMdPath = join(workDir, "CLAUDE.md");
+  let content: string;
+  try {
+    content = await readFile(claudeMdPath, "utf-8");
+  } catch {
+    // If no CLAUDE.md produced, use stdout
+    content = output;
+  }
+
+  await removeClarteArtifacts(workDir);
+  // Clean up the trivial change
+  await rm(readmePath, { force: true });
+
+  return content;
+}
+
+/**
+ * Generate context using `clarte brief` mode.
+ * This produces a shorter, more focused context file.
+ */
+export async function generateClarteBriefContext(workDir: string): Promise<string> {
+  execSync("clarte brief --force", {
+    cwd: workDir,
+    timeout: 120_000,
+    stdio: "pipe",
+  });
+
+  const claudeMdPath = join(workDir, "CLAUDE.md");
+  const content = await readFile(claudeMdPath, "utf-8");
+  await removeClarteArtifacts(workDir);
+  return content;
 }
 
 export async function cleanupWorkspace(workDir: string): Promise<void> {

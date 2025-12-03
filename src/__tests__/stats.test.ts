@@ -277,6 +277,9 @@ function makeSession(overrides: Partial<SessionMetrics> = {}): SessionMetrics {
     filesReadButNeverEdited: 1,
     redundantFileReads: 0,
     cacheHitRate: 0.5,
+    wastedTurns: 0,
+    turnsAfterLastEdit: 0,
+    peakInputTokens: 1000,
     evaluation,
     model: "claude-sonnet",
     ...overrides,
@@ -497,7 +500,6 @@ describe("computeStatisticalTests", () => {
     const tests = computeStatisticalTests(baseline, treatment);
 
     expect(tests["cost"]).toBeDefined();
-    expect(tests["cost"]!.testName).toBe("Mann-Whitney U");
     expect(tests["cost"]!.effectSizeLabel).toBeDefined();
     expect(tests["cost"]!.adjustedPValue).toBeNull();
     expect(tests["cost"]!.adjustedSignificant).toBe(false);
@@ -514,5 +516,138 @@ describe("computeStatisticalTests", () => {
     const tests = computeStatisticalTests(baseline, treatment);
     expect(tests["cost"]!.significant).toBe(true);
     expect(tests["cost"]!.pValue).toBeLessThan(0.05);
+  });
+
+  it("uses Wilcoxon signed-rank when sessions can be paired by taskId + repetition", () => {
+    // Create 7 paired sessions with matching taskId and repetition
+    const baseline = Array.from({ length: 7 }, (_, i) =>
+      makeSession({
+        taskId: "task-a",
+        repetition: i + 1,
+        totalCostUsd: 0.10 + i * 0.01,
+        condition: "without-context",
+      }),
+    );
+    const treatment = Array.from({ length: 7 }, (_, i) =>
+      makeSession({
+        taskId: "task-a",
+        repetition: i + 1,
+        totalCostUsd: 0.05 + i * 0.005,
+        condition: "with-context",
+      }),
+    );
+
+    const tests = computeStatisticalTests(baseline, treatment);
+
+    // All continuous metrics should use Wilcoxon
+    expect(tests["cost"]!.testName).toBe("Wilcoxon signed-rank");
+    expect(tests["inputTokens"]!.testName).toBe("Wilcoxon signed-rank");
+    expect(tests["outputTokens"]!.testName).toBe("Wilcoxon signed-rank");
+    expect(tests["turns"]!.testName).toBe("Wilcoxon signed-rank");
+    expect(tests["explorationCalls"]!.testName).toBe("Wilcoxon signed-rank");
+    expect(tests["editingCalls"]!.testName).toBe("Wilcoxon signed-rank");
+    expect(tests["duration"]!.testName).toBe("Wilcoxon signed-rank");
+
+    // Pass rate should still use Fisher's exact
+    expect(tests["passRate"]!.testName).toBe("Fisher's exact");
+  });
+
+  it("falls back to Mann-Whitney U when sessions cannot be paired (different taskIds)", () => {
+    // Baseline sessions have different taskIds from treatment — no pairs can be formed
+    const baseline = Array.from({ length: 7 }, (_, i) =>
+      makeSession({
+        taskId: `task-baseline-${i}`,
+        repetition: 1,
+        totalCostUsd: 0.10 + i * 0.01,
+        condition: "without-context",
+      }),
+    );
+    const treatment = Array.from({ length: 7 }, (_, i) =>
+      makeSession({
+        taskId: `task-treatment-${i}`,
+        repetition: 1,
+        totalCostUsd: 0.05 + i * 0.005,
+        condition: "with-context",
+      }),
+    );
+
+    const tests = computeStatisticalTests(baseline, treatment);
+
+    // Should fall back to Mann-Whitney U since no pairs match
+    expect(tests["cost"]!.testName).toBe("Mann-Whitney U");
+    expect(tests["inputTokens"]!.testName).toBe("Mann-Whitney U");
+    expect(tests["turns"]!.testName).toBe("Mann-Whitney U");
+    expect(tests["duration"]!.testName).toBe("Mann-Whitney U");
+  });
+
+  it("falls back to Mann-Whitney U when fewer than 5 pairs can be matched", () => {
+    // Only 4 sessions can be paired (below the threshold of 5)
+    const baseline = [
+      makeSession({ taskId: "task-a", repetition: 1, totalCostUsd: 0.10 }),
+      makeSession({ taskId: "task-a", repetition: 2, totalCostUsd: 0.11 }),
+      makeSession({ taskId: "task-a", repetition: 3, totalCostUsd: 0.12 }),
+      makeSession({ taskId: "task-a", repetition: 4, totalCostUsd: 0.13 }),
+      makeSession({ taskId: "task-b", repetition: 1, totalCostUsd: 0.14 }),
+      makeSession({ taskId: "task-c", repetition: 1, totalCostUsd: 0.15 }),
+    ];
+    const treatment = [
+      makeSession({ taskId: "task-a", repetition: 1, totalCostUsd: 0.05 }),
+      makeSession({ taskId: "task-a", repetition: 2, totalCostUsd: 0.06 }),
+      makeSession({ taskId: "task-a", repetition: 3, totalCostUsd: 0.07 }),
+      makeSession({ taskId: "task-a", repetition: 4, totalCostUsd: 0.08 }),
+      makeSession({ taskId: "task-d", repetition: 1, totalCostUsd: 0.09 }),
+      makeSession({ taskId: "task-e", repetition: 1, totalCostUsd: 0.10 }),
+    ];
+
+    const tests = computeStatisticalTests(baseline, treatment);
+
+    // Only 4 pairs match (task-a reps 1-4), below threshold of 5
+    expect(tests["cost"]!.testName).toBe("Mann-Whitney U");
+  });
+
+  it("uses Wilcoxon when sessions span multiple tasks but enough pairs exist", () => {
+    // Simulate a summary-level comparison with sessions from multiple tasks
+    const baseline = [
+      makeSession({ taskId: "task-a", repetition: 1, totalCostUsd: 0.10 }),
+      makeSession({ taskId: "task-a", repetition: 2, totalCostUsd: 0.11 }),
+      makeSession({ taskId: "task-b", repetition: 1, totalCostUsd: 0.12 }),
+      makeSession({ taskId: "task-b", repetition: 2, totalCostUsd: 0.13 }),
+      makeSession({ taskId: "task-c", repetition: 1, totalCostUsd: 0.14 }),
+    ];
+    const treatment = [
+      makeSession({ taskId: "task-a", repetition: 1, totalCostUsd: 0.05 }),
+      makeSession({ taskId: "task-a", repetition: 2, totalCostUsd: 0.06 }),
+      makeSession({ taskId: "task-b", repetition: 1, totalCostUsd: 0.07 }),
+      makeSession({ taskId: "task-b", repetition: 2, totalCostUsd: 0.08 }),
+      makeSession({ taskId: "task-c", repetition: 1, totalCostUsd: 0.09 }),
+    ];
+
+    const tests = computeStatisticalTests(baseline, treatment);
+
+    // 5 pairs match across tasks — should use Wilcoxon
+    expect(tests["cost"]!.testName).toBe("Wilcoxon signed-rank");
+  });
+
+  it("still computes effect size (Cliff's delta) even when using Wilcoxon", () => {
+    const baseline = Array.from({ length: 7 }, (_, i) =>
+      makeSession({
+        taskId: "task-a",
+        repetition: i + 1,
+        totalCostUsd: 0.10 + i * 0.01,
+      }),
+    );
+    const treatment = Array.from({ length: 7 }, (_, i) =>
+      makeSession({
+        taskId: "task-a",
+        repetition: i + 1,
+        totalCostUsd: 0.01 + i * 0.001,
+      }),
+    );
+
+    const tests = computeStatisticalTests(baseline, treatment);
+
+    expect(tests["cost"]!.testName).toBe("Wilcoxon signed-rank");
+    expect(tests["cost"]!.effectSize).not.toBeNull();
+    expect(tests["cost"]!.effectSizeLabel).not.toBeNull();
   });
 });

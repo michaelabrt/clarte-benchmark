@@ -2,3 +2,8 @@ node_modules/
 dist/
 results/
 *.tsbuildinfo
+ROADMAP.md
+COST_OPTIMIZATION_AUDIT.md
+.clarte.json
+.clarte/
+.claude/

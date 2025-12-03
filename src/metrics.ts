@@ -34,6 +34,9 @@ export function createMetricsCollector(): MetricsCollector {
   const startTime = performance.now();
   let firstEditTurn: number | null = null;
   let firstEditTimestamp: number | null = null;
+  let lastEditTurn: number | null = null;
+  let wastedTurns = 0;
+  let peakInputTokens = 0;
   const filesRead = new Set<string>();
   const filesWritten = new Set<string>();
   const fileReadCounts = new Map<string, number>();
@@ -42,15 +45,22 @@ export function createMetricsCollector(): MetricsCollector {
     recordTurn(turnNumber, tokens, toolCalls, durationMs) {
       turns.push({ turnNumber, tokens, toolCalls, durationMs });
 
-      if (firstEditTurn === null) {
-        const hasEdit = toolCalls.some((tc) => tc.category === "editing");
-        if (hasEdit) {
-          firstEditTurn = turnNumber;
-          firstEditTimestamp = performance.now();
-        }
+      // Track peak input tokens (cumulative proxy for context window usage)
+      peakInputTokens = Math.max(peakInputTokens, tokens.inputTokens);
+
+      const hasEdit = toolCalls.some((tc) => tc.category === "editing");
+
+      if (firstEditTurn === null && hasEdit) {
+        firstEditTurn = turnNumber;
+        firstEditTimestamp = performance.now();
+      }
+
+      if (hasEdit) {
+        lastEditTurn = turnNumber;
       }
 
       // Track files read and written
+      const prevReadCount = filesRead.size;
       for (const tc of toolCalls) {
         if (tc.targetPath) {
           if (tc.tool === "read") {
@@ -63,6 +73,12 @@ export function createMetricsCollector(): MetricsCollector {
             filesWritten.add(tc.targetPath);
           }
         }
+      }
+
+      // A wasted turn: no edit and no new unique file read
+      const newUniqueReads = filesRead.size - prevReadCount;
+      if (!hasEdit && newUniqueReads === 0) {
+        wastedTurns++;
       }
     },
 
@@ -124,6 +140,10 @@ export function createMetricsCollector(): MetricsCollector {
       const cacheHitRate =
         totalRequested > 0 ? totalTokens.cacheReadTokens / totalRequested : 0;
 
+      const turnsAfterLastEdit = lastEditTurn !== null
+        ? turns.length - lastEditTurn
+        : 0;
+
       return {
         taskId,
         repoId,
@@ -146,6 +166,9 @@ export function createMetricsCollector(): MetricsCollector {
         filesReadButNeverEdited,
         redundantFileReads,
         cacheHitRate,
+        wastedTurns,
+        turnsAfterLastEdit,
+        peakInputTokens,
         evaluation,
         model,
       };

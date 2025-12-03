@@ -2,9 +2,10 @@ import { parseArgs } from "node:util";
 import { execSync } from "node:child_process";
 import { resolve } from "node:path";
 import pc from "picocolors";
-import { SONNET_PRICING } from "./cost.js";
+import { getPricingForModel } from "./cost.js";
 import { runBenchmark } from "./runner.js";
 import { writeJsonReport, writeMarkdownReport } from "./reporter.js";
+import { writeCsvReport } from "./csv-reporter.js";
 import { ALL_TASKS } from "./tasks/index.js";
 import type { BenchmarkConfig, Condition, PromptStyle } from "./types.js";
 
@@ -40,9 +41,9 @@ ${pc.bold("Options:")}
   --dry-run             Estimate costs without making API calls
   --repo <id>           Filter to specific repo(s) (repeatable)
   --task <id>           Filter to specific task(s) (repeatable)
-  --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal
+  --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal | stale-context | misleading-context | with-diff-context | with-brief-context
   --prompt-style <s>    Filter: detailed | opaque (default: both)
-  --repetitions <n>     Repetitions per combination (default: 15)
+  --repetitions <n>     Repetitions per combination (default: 7)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
   --seed <n>            Random seed for run order (default: random)
   --max-turns <n>       Max turns per task (default: 25)
@@ -70,13 +71,14 @@ async function main() {
       task: { type: "string", multiple: true, default: [] },
       condition: { type: "string", multiple: true, default: [] },
       "prompt-style": { type: "string", multiple: true, default: [] },
-      repetitions: { type: "string", default: "15" },
+      repetitions: { type: "string", default: "7" },
       "warmup-reps": { type: "string", default: "0" },
       seed: { type: "string" },
       "max-turns": { type: "string", default: "25" },
       "max-tokens": { type: "string", default: "4096" },
       model: { type: "string", default: "claude-sonnet-4-5-20250929" },
       "output-dir": { type: "string", default: "results" },
+      "cache-cooldown": { type: "string", default: "0" },
       resume: { type: "boolean", default: false },
       "list-tasks": { type: "boolean", default: false },
       verbose: { type: "boolean", short: "v", default: false },
@@ -102,7 +104,7 @@ async function main() {
     process.exit(0);
   }
 
-  const validConditions = new Set<string>(["with-context", "without-context", "placebo-random", "placebo-minimal"]);
+  const validConditions = new Set<string>(["with-context", "without-context", "placebo-random", "placebo-minimal", "stale-context", "misleading-context", "with-diff-context", "with-brief-context"]);
   const conditionFilter = (values.condition ?? []).filter(
     (c): c is Condition => validConditions.has(c),
   );
@@ -122,7 +124,8 @@ async function main() {
     repetitions: parseInt(values.repetitions!, 10),
     warmupReps: parseInt(values["warmup-reps"]!, 10),
     seed,
-    pricing: SONNET_PRICING,
+    pricing: getPricingForModel(values.model!),
+    cacheCooldownMs: parseInt(values["cache-cooldown"]!, 10),
     repoFilter: values.repo ?? [],
     taskFilter: values.task ?? [],
     conditionFilter,
@@ -148,10 +151,12 @@ async function main() {
   if (!config.dryRun && report.sessions.length > 0) {
     const jsonPath = await writeJsonReport(report, config.outputDir);
     const mdPath = await writeMarkdownReport(report, config.outputDir);
+    const csvPath = await writeCsvReport(report, config.outputDir);
 
     console.log(pc.bold("\nReports written:"));
-    console.log(`  JSON: ${jsonPath}`);
+    console.log(`  JSON:     ${jsonPath}`);
     console.log(`  Markdown: ${mdPath}`);
+    console.log(`  CSV:      ${csvPath}`);
     console.log();
   }
 }
