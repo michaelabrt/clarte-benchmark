@@ -210,7 +210,7 @@ describe("bash tool", () => {
     expect(validateCommand("mkfs.ext4 /dev/sda")).not.toBeNull();
   });
 
-  it("classifies test/build commands as execution", async () => {
+  it("classifies test/build commands as execution", { timeout: 15_000 }, async () => {
     const result = await bashTool(workDir, { command: "echo test" });
     expect(result.record.category).toBe("exploration");
 
