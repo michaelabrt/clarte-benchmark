@@ -221,6 +221,10 @@ export interface BenchmarkConfig {
   dryRun: boolean;
   verbose: boolean;
   outputDir: string;
+  /** Maximum cumulative cost in USD before stopping (e.g., 50.0). No limit if unset. */
+  maxCostUsd?: number;
+  /** Minimum completed paired comparisons before futility/ceiling checks trigger (default: 4) */
+  earlyStopMinPairs: number;
 }
 
 // ── System Metadata ──

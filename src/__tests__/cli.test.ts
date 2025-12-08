@@ -22,6 +22,7 @@ function makeConfig(overrides: Partial<BenchmarkConfig> = {}): BenchmarkConfig {
     dryRun: false,
     verbose: false,
     outputDir: "results",
+    earlyStopMinPairs: 4,
     ...overrides,
   };
 }

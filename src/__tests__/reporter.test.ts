@@ -80,6 +80,7 @@ function makeReport(overrides: Partial<BenchmarkReport> = {}): BenchmarkReport {
       dryRun: false,
       verbose: false,
       outputDir: "results",
+      earlyStopMinPairs: 4,
     },
     systemMetadata: {
       nodeVersion: "20.0.0",

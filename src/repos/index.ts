@@ -1,4 +1,5 @@
 import { mkdtemp, rm, readFile, writeFile, cp } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -42,11 +43,46 @@ export async function runSetupCommand(
   });
 }
 
+/**
+ * Ensure workspace has a valid .clarte.json so clarte skips interactive prompts.
+ * If the file already contains the required fields, it is left untouched.
+ */
+async function ensureClarteConfig(workDir: string): Promise<void> {
+  const configPath = join(workDir, ".clarte.json");
+
+  if (existsSync(configPath)) {
+    try {
+      const raw = JSON.parse(await readFile(configPath, "utf-8")) as Record<string, unknown>;
+      const ides = raw.ides ?? (raw.ide ? [raw.ide] : undefined);
+      if (Array.isArray(ides) && ides.length > 0 && raw.projectPurpose) {
+        return; // Config is already valid
+      }
+    } catch {
+      // Malformed JSON — overwrite below
+    }
+  }
+
+  const config = {
+    _version: 2,
+    ides: ["claude"],
+    projectPurpose: "Benchmark fixture project",
+    keyPatterns: "",
+    gotchas: "",
+    generateSnapshot: true,
+    snapshotPaths: [],
+    stackCorrections: "",
+    generatePerPackage: false,
+  };
+  await writeFile(configPath, JSON.stringify(config, null, 2) + "\n");
+}
+
 export async function generateClarteContext(workDir: string): Promise<string> {
+  await ensureClarteConfig(workDir);
   execSync("clarte --force", {
     cwd: workDir,
     timeout: 120_000,
     stdio: "pipe",
+    env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
   // Read the generated CLAUDE.md then remove artifacts to prevent agent from reading them directly
@@ -175,6 +211,8 @@ npx jest
  * then runs clarte --diff to get change-aware context.
  */
 export async function generateClarteDiffContext(workDir: string): Promise<string> {
+  await ensureClarteConfig(workDir);
+
   // Initialize a git repo and commit if not already a git repo
   try {
     execSync("git rev-parse --is-inside-work-tree", {
@@ -200,6 +238,7 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
     cwd: workDir,
     timeout: 120_000,
     encoding: "utf-8",
+    env: { ...process.env, CLARTE_THEME: "dark" },
     stdio: ["pipe", "pipe", "pipe"],
   });
 
@@ -225,10 +264,12 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
  * This produces a shorter, more focused context file.
  */
 export async function generateClarteBriefContext(workDir: string): Promise<string> {
+  await ensureClarteConfig(workDir);
   execSync("clarte brief --force", {
     cwd: workDir,
     timeout: 120_000,
     stdio: "pipe",
+    env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
   const claudeMdPath = join(workDir, "CLAUDE.md");

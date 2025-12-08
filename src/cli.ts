@@ -52,6 +52,8 @@ ${pc.bold("Options:")}
   --max-tokens <n>      Max output tokens per turn (default: 4096)
   --model <m>           Model ID (default: claude-sonnet-4-6)
   --output-dir <d>      Output directory (default: results/)
+  --max-cost <usd>      Maximum cumulative cost before stopping (e.g., --max-cost 50)
+  --early-stop-pairs <n> Min completed pairs before futility/ceiling checks (default: 4)
   --resume              Resume from last checkpoint
   --list-tasks          List all available tasks and exit
   -v, --verbose         Verbose output
@@ -83,6 +85,8 @@ async function main() {
       "all-tasks": { type: "boolean", default: false },
       "all-conditions": { type: "boolean", default: false },
       "cache-cooldown": { type: "string", default: "0" },
+      "max-cost": { type: "string" },
+      "early-stop-pairs": { type: "string", default: "4" },
       resume: { type: "boolean", default: false },
       "list-tasks": { type: "boolean", default: false },
       verbose: { type: "boolean", short: "v", default: false },
@@ -156,6 +160,8 @@ async function main() {
     dryRun: values["dry-run"]!,
     verbose: values.verbose!,
     outputDir: values["output-dir"]!,
+    maxCostUsd: values["max-cost"] !== undefined ? parseFloat(values["max-cost"]) : undefined,
+    earlyStopMinPairs: parseInt(values["early-stop-pairs"]!, 10),
   };
 
   const clarteVersion = getClarteVersion();

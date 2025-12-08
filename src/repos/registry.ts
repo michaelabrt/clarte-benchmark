@@ -25,6 +25,14 @@ export const REPOS: RepoDefinition[] = [
     language: "javascript",
     setupCommand: "npm ci",
   },
+  {
+    id: "zod",
+    gitUrl: "https://github.com/colinhacks/zod.git",
+    pinnedCommit: "c7805073fef5b6b8857307c3d4b3597a70613bc2",
+    fixturePath: null,
+    language: "typescript",
+    setupCommand: "pnpm install",
+  },
 ];
 
 export function getRepo(id: string): RepoDefinition | undefined {

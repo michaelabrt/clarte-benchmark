@@ -63,6 +63,7 @@ describe("estimateDryRunCost", () => {
     dryRun: true,
     verbose: false,
     outputDir: "results",
+    earlyStopMinPairs: 4,
   };
 
   it("estimates cost for given task count", () => {

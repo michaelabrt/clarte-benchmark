@@ -5,6 +5,7 @@ import { HARD_TASKS } from "./hard.js";
 import { TEST_WRITING_TASKS } from "./test-writing.js";
 import { LARGE_PROJECT_TASKS } from "./large-project.js";
 import { PICOCOLORS_TASKS } from "./picocolors.js";
+import { ZOD_TASKS } from "./zod.js";
 
 export const ALL_TASKS: TaskDefinition[] = [
   ...BUG_FIX_TASKS,
@@ -13,6 +14,7 @@ export const ALL_TASKS: TaskDefinition[] = [
   ...TEST_WRITING_TASKS,
   ...LARGE_PROJECT_TASKS,
   ...PICOCOLORS_TASKS,
+  ...ZOD_TASKS,
 ];
 
 /**

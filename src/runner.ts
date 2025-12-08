@@ -166,6 +166,93 @@ function shuffleArray<T>(arr: T[], seed: number | null): T[] {
   return shuffled;
 }
 
+// ── Early Stopping ──
+
+interface EarlyStopResult {
+  stop: boolean;
+  reason: string;
+}
+
+/**
+ * Check early stopping rules after each session.
+ * All 4 rules are hard stops during calibration.
+ * TODO: Convert turn saturation (#2) and ceiling (#4) to warnings once benchmark is stable.
+ */
+function checkEarlyStop(
+  sessions: SessionMetrics[],
+  config: BenchmarkConfig,
+): EarlyStopResult | null {
+  // Rule 3 - Cost guard (checked every session, no minimum)
+  if (config.maxCostUsd !== undefined) {
+    const totalCost = sessions.reduce((sum, s) => sum + s.totalCostUsd, 0);
+    if (totalCost >= config.maxCostUsd) {
+      return {
+        stop: true,
+        reason: `Cost guard: cumulative cost ($${totalCost.toFixed(2)}) reached --max-cost limit ($${config.maxCostUsd.toFixed(2)}).`,
+      };
+    }
+  }
+
+  // Rule 2 - Turn saturation (need at least 4 sessions)
+  // TODO: Convert to warning once benchmark is stable
+  if (sessions.length >= 4) {
+    const allMaxTurns = sessions.every((s) => s.turns >= config.maxTurns);
+    if (allMaxTurns) {
+      return {
+        stop: true,
+        reason: `Turn saturation: all ${sessions.length} sessions exhausted max turns (${config.maxTurns}). Results reflect turn limits, not context impact. Consider increasing --max-turns.`,
+      };
+    }
+  }
+
+  // Rules 1 & 4 require completed pairs
+  const minPairs = config.earlyStopMinPairs;
+  const pairMap = new Map<string, { with?: SessionMetrics; without?: SessionMetrics }>();
+  for (const s of sessions) {
+    const key = `${s.taskId}::${s.repetition}`;
+    if (!pairMap.has(key)) pairMap.set(key, {});
+    const pair = pairMap.get(key)!;
+    if (s.condition === "with-context") pair.with = s;
+    else if (s.condition === "without-context") pair.without = s;
+  }
+
+  const completePairs: Array<{ with: SessionMetrics; without: SessionMetrics }> = [];
+  for (const pair of pairMap.values()) {
+    if (pair.with && pair.without) {
+      completePairs.push({ with: pair.with, without: pair.without });
+    }
+  }
+
+  if (completePairs.length < minPairs) return null;
+
+  const withPassRate = completePairs.filter((p) => p.with.evaluation.passed).length / completePairs.length;
+  const withoutPassRate = completePairs.filter((p) => p.without.evaluation.passed).length / completePairs.length;
+
+  // Rule 1 - Futility (0% pass both conditions)
+  if (withPassRate === 0 && withoutPassRate === 0) {
+    return {
+      stop: true,
+      reason: `Futility: 0% pass rate across both conditions after ${completePairs.length} pairs. Task is too hard or evaluators misconfigured.`,
+    };
+  }
+
+  // Rule 4 - Ceiling (both 100%, <5% cost delta)
+  // TODO: Convert to warning once benchmark is stable
+  if (withPassRate === 1 && withoutPassRate === 1) {
+    const avgWithCost = completePairs.reduce((sum, p) => sum + p.with.totalCostUsd, 0) / completePairs.length;
+    const avgWithoutCost = completePairs.reduce((sum, p) => sum + p.without.totalCostUsd, 0) / completePairs.length;
+    const costDelta = avgWithoutCost > 0 ? Math.abs(avgWithCost - avgWithoutCost) / avgWithoutCost : 0;
+    if (costDelta < 0.05) {
+      return {
+        stop: true,
+        reason: `Ceiling: both conditions at 100% pass with ${(costDelta * 100).toFixed(1)}% cost difference after ${completePairs.length} pairs. Task may not differentiate. Consider a harder task.`,
+      };
+    }
+  }
+
+  return null;
+}
+
 // ── Signal Handling ──
 
 let currentWorkDir: string | null = null;
@@ -372,6 +459,7 @@ export async function runBenchmark(
 
   const totalScheduled = schedule.length - scheduleStart;
   let completed = 0;
+  let earlyStopTriggered = false;
   const sessionDurations: number[] = [];
 
   for (let si = scheduleStart; si < schedule.length; si++) {
@@ -527,6 +615,23 @@ export async function runBenchmark(
       if (!unit.isWarmup) {
         sessions.push(session);
 
+        // Early stopping check
+        const stopResult = checkEarlyStop(sessions, config);
+        if (stopResult?.stop) {
+          console.log(pc.red(`\n  EARLY STOP: ${stopResult.reason}\n`));
+          await saveCheckpoint(config.outputDir, {
+            sessions,
+            nextTaskIndex: unit.taskIdx,
+            nextConditionIndex: unit.condIdx,
+            nextRepetition: unit.rep,
+            savedAt: new Date().toISOString(),
+            configHash: configHash(config),
+          });
+          // Break out of the main loop; report generation still runs below
+          earlyStopTriggered = true;
+          break;
+        }
+
         // Save checkpoint
         await saveCheckpoint(config.outputDir, {
           sessions,
@@ -562,8 +667,10 @@ export async function runBenchmark(
     }
   }
 
-  // Clean up checkpoint on successful completion
-  await deleteCheckpoint(config.outputDir);
+  // Clean up checkpoint on successful completion (keep on early stop for resume)
+  if (!earlyStopTriggered) {
+    await deleteCheckpoint(config.outputDir);
+  }
 
   // Determine treatment conditions (everything except baseline)
   const baselineCondition: Condition = "without-context";

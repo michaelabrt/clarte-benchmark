@@ -65,6 +65,7 @@ function makeReport(sessions: SessionMetrics[] = [makeSession()]): BenchmarkRepo
       dryRun: false,
       verbose: false,
       outputDir: "results",
+      earlyStopMinPairs: 4,
     },
     systemMetadata: {
       nodeVersion: "20.0.0",
