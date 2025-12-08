@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getPricingForModel, SONNET_PRICING, estimateDryRunCost } from "../cost.js";
+import { getPricingForModel, SONNET_PRICING, OPUS_PRICING, HAIKU_PRICING, estimateDryRunCost } from "../cost.js";
 import { ALL_TASKS } from "../tasks/index.js";
 import { REPOS } from "../repos/registry.js";
 import type { BenchmarkConfig, Condition, PromptStyle } from "../types.js";
@@ -34,13 +34,15 @@ describe("CLI configuration", () => {
 
   it("getPricingForModel returns Opus pricing", () => {
     const pricing = getPricingForModel("claude-opus-4-6");
-    expect(pricing.inputPerMTok).toBe(15);
-    expect(pricing.outputPerMTok).toBe(75);
+    expect(pricing).toBe(OPUS_PRICING);
+    expect(pricing.inputPerMTok).toBe(5);
+    expect(pricing.outputPerMTok).toBe(25);
   });
 
   it("getPricingForModel returns Haiku pricing", () => {
     const pricing = getPricingForModel("claude-haiku-4-5-20251001");
-    expect(pricing.inputPerMTok).toBe(0.8);
+    expect(pricing).toBe(HAIKU_PRICING);
+    expect(pricing.inputPerMTok).toBe(1);
   });
 
   it("getPricingForModel falls back to Sonnet for unknown models", () => {

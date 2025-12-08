@@ -2,6 +2,8 @@ import fg from "fast-glob";
 import { resolve } from "node:path";
 import type { ToolExecutionResult } from "../types.js";
 
+const MAX_FILES = 500;
+
 export async function executeTool(
   workspaceDir: string,
   input: Record<string, unknown>,
@@ -20,10 +22,15 @@ export async function executeTool(
 
     matches.sort();
 
-    const output =
-      matches.length === 0
-        ? `No files matched pattern: ${pattern}`
-        : matches.join("\n");
+    let output: string;
+    if (matches.length === 0) {
+      output = `No files matched pattern: ${pattern}`;
+    } else if (matches.length > MAX_FILES) {
+      const truncated = matches.slice(0, MAX_FILES);
+      output = truncated.join("\n") + `\n\n... and ${matches.length - MAX_FILES} more files (${matches.length} total)`;
+    } else {
+      output = matches.join("\n");
+    }
 
     return {
       output,

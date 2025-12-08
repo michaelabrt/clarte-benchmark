@@ -19,16 +19,36 @@ const EVALUATORS: Record<EvaluatorType, Evaluator> = {
   "diff-check": diffCheck,
 };
 
+/** Evaluator types ordered fast→slow for fail-fast logging */
+const EVALUATOR_PRIORITY: EvaluatorType[] = [
+  "file-exists",     // ~1ms — filesystem check
+  "content-match",   // ~10ms — regex on file
+  "diff-check",      // ~100ms — git diff
+  "function-behavior", // ~1-5s — runs a Node script
+  "test-count",      // ~30-60s — runs test suite
+  "test-pass",       // ~30-60s — runs test suite
+  "typecheck",       // ~10-60s — runs tsc
+  "coverage-minimum", // ~60s+ — runs tests with coverage
+];
+
+function priorityOf(type: EvaluatorType): number {
+  const idx = EVALUATOR_PRIORITY.indexOf(type);
+  return idx === -1 ? EVALUATOR_PRIORITY.length : idx;
+}
+
 export async function runEvaluators(
   workDir: string,
   configs: EvaluatorConfig[],
 ): Promise<EvaluationResult> {
-  const criteria = await Promise.all(
-    configs.map((config) => {
-      const evaluator = EVALUATORS[config.type];
-      return evaluator(workDir, config.params);
-    }),
+  const sorted = [...configs].sort(
+    (a, b) => priorityOf(a.type) - priorityOf(b.type),
   );
+
+  const criteria = [];
+  for (const config of sorted) {
+    const evaluator = EVALUATORS[config.type];
+    criteria.push(await evaluator(workDir, config.params));
+  }
 
   const passed = criteria.every((c) => c.passed);
   const score = criteria.length > 0

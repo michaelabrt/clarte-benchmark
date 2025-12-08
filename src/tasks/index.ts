@@ -15,6 +15,35 @@ export const ALL_TASKS: TaskDefinition[] = [
   ...PICOCOLORS_TASKS,
 ];
 
+/**
+ * Core task subset: 6 pairs (12 tasks) covering all repos, categories, and difficulties.
+ * Used by default for cost-efficient runs. Use --all-tasks for the full 24.
+ */
+const CORE_TASK_IDS = new Set([
+  // easy / test-writing / large-ts-project
+  "large-ts-project:test-date-utils",
+  "large-ts-project:test-date-utils:opaque",
+  // medium / bug-fix / large-ts-project
+  "large-ts-project:fix-task-transition",
+  "large-ts-project:fix-task-transition:opaque",
+  // medium / add-feature / medium-ts-api
+  "medium-ts-api:add-pagination",
+  "medium-ts-api:add-pagination:opaque",
+  // medium / test-writing / medium-ts-api
+  "medium-ts-api:test-posts-resource",
+  "medium-ts-api:test-posts-resource:opaque",
+  // hard / refactor / medium-ts-api
+  "medium-ts-api:multi-file-error-refactor",
+  "medium-ts-api:multi-file-error-refactor:opaque",
+  // medium / test-writing / picocolors
+  "picocolors:test-tty-detection",
+  "picocolors:test-tty-detection:opaque",
+]);
+
+export const CORE_TASKS: TaskDefinition[] = ALL_TASKS.filter((t) =>
+  CORE_TASK_IDS.has(t.id),
+);
+
 export function getTask(id: string): TaskDefinition | undefined {
   return ALL_TASKS.find((t) => t.id === id);
 }

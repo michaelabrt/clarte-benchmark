@@ -7,28 +7,30 @@ export const SONNET_PRICING: ModelPricing = {
   cacheReadPerMTok: 0.3,
 };
 
-/** Known pricing for common Claude models */
+export const OPUS_PRICING: ModelPricing = {
+  inputPerMTok: 5,
+  outputPerMTok: 25,
+  cacheWritePerMTok: 6.25,
+  cacheReadPerMTok: 0.5,
+};
+
+export const HAIKU_PRICING: ModelPricing = {
+  inputPerMTok: 1,
+  outputPerMTok: 5,
+  cacheWritePerMTok: 1.25,
+  cacheReadPerMTok: 0.1,
+};
+
+/** Known pricing for Claude models */
 const MODEL_PRICING: Record<string, ModelPricing> = {
+  // Sonnet
+  "claude-sonnet-4-6": SONNET_PRICING,
   "claude-sonnet-4-5-20250929": SONNET_PRICING,
-  "claude-sonnet-4-5": SONNET_PRICING,
-  "claude-opus-4-6": {
-    inputPerMTok: 15,
-    outputPerMTok: 75,
-    cacheWritePerMTok: 18.75,
-    cacheReadPerMTok: 1.5,
-  },
-  "claude-haiku-4-5-20251001": {
-    inputPerMTok: 0.8,
-    outputPerMTok: 4,
-    cacheWritePerMTok: 1,
-    cacheReadPerMTok: 0.08,
-  },
-  "claude-haiku-4-5": {
-    inputPerMTok: 0.8,
-    outputPerMTok: 4,
-    cacheWritePerMTok: 1,
-    cacheReadPerMTok: 0.08,
-  },
+  // Opus
+  "claude-opus-4-6": OPUS_PRICING,
+  "claude-opus-4-5-20251101": OPUS_PRICING,
+  // Haiku
+  "claude-haiku-4-5-20251001": HAIKU_PRICING,
 };
 
 /**

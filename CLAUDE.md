@@ -526,6 +526,27 @@ File pairs where one file imports many named exports from another, indicating st
 
 - angular commit style
 
+## Model Pricing (USD per million tokens)
+
+| Model | API ID | Input | Output | Cache Write | Cache Read |
+|-------|--------|-------|--------|-------------|------------|
+| Opus 4.6 | `claude-opus-4-6` | $5 | $25 | $6.25 | $0.50 |
+| Sonnet 4.6 | `claude-sonnet-4-6` | $3 | $15 | $3.75 | $0.30 |
+| Sonnet 4.5 | `claude-sonnet-4-5-20250929` | $3 | $15 | $3.75 | $0.30 |
+| Haiku 4.5 | `claude-haiku-4-5-20251001` | $1 | $5 | $1.25 | $0.10 |
+
+Pricing definitions: `src/cost.ts`. Use version-pinned model IDs to avoid silent pricing changes.
+
+## CLI Defaults
+
+- **Model**: `claude-sonnet-4-6`
+- **Tasks**: 12 core tasks (`CORE_TASKS` in `src/tasks/index.ts`). Use `--all-tasks` for full 24.
+- **Conditions**: `with-context`, `without-context`, `placebo-minimal`. Use `--all-conditions` for all 8.
+- **Repetitions**: 7
+- **Max turns**: 25, **Max tokens**: 4096, **Temperature**: 0
+
+Default run: 12 tasks × 3 conditions × 7 reps = **252 sessions** (~$148 Sonnet, ~$49 Haiku).
+
 ## Development
 
 ```bash

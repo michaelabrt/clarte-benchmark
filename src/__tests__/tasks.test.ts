@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ALL_TASKS, getTask, getTasksForRepo } from "../tasks/index.js";
+import { ALL_TASKS, CORE_TASKS, getTask, getTasksForRepo } from "../tasks/index.js";
 import { REPOS, getRepo } from "../repos/registry.js";
 
 describe("task registry", () => {
@@ -75,6 +75,26 @@ describe("task registry", () => {
 
   it("has both detailed and opaque prompt styles", () => {
     const styles = new Set(ALL_TASKS.map((t) => t.promptStyle));
+    expect(styles.has("detailed")).toBe(true);
+    expect(styles.has("opaque")).toBe(true);
+  });
+
+  it("CORE_TASKS is a subset of ALL_TASKS", () => {
+    expect(CORE_TASKS.length).toBe(12);
+    for (const task of CORE_TASKS) {
+      expect(ALL_TASKS).toContain(task);
+    }
+  });
+
+  it("CORE_TASKS covers all repos, categories, and difficulties", () => {
+    const repos = new Set(CORE_TASKS.map((t) => t.repoId));
+    const categories = new Set(CORE_TASKS.map((t) => t.category));
+    const difficulties = new Set(CORE_TASKS.map((t) => t.difficulty));
+    const styles = new Set(CORE_TASKS.map((t) => t.promptStyle));
+
+    expect(repos.size).toBeGreaterThanOrEqual(3);
+    expect(categories.size).toBeGreaterThanOrEqual(3);
+    expect(difficulties.size).toBeGreaterThanOrEqual(3);
     expect(styles.has("detailed")).toBe(true);
     expect(styles.has("opaque")).toBe(true);
   });

@@ -6,7 +6,7 @@ import { getPricingForModel } from "./cost.js";
 import { runBenchmark } from "./runner.js";
 import { writeJsonReport, writeMarkdownReport } from "./reporter.js";
 import { writeCsvReport } from "./csv-reporter.js";
-import { ALL_TASKS } from "./tasks/index.js";
+import { ALL_TASKS, CORE_TASKS } from "./tasks/index.js";
 import type { BenchmarkConfig, Condition, PromptStyle } from "./types.js";
 
 const CLARTE_ROOT = resolve(import.meta.dirname, "../../clarte");
@@ -41,14 +41,16 @@ ${pc.bold("Options:")}
   --dry-run             Estimate costs without making API calls
   --repo <id>           Filter to specific repo(s) (repeatable)
   --task <id>           Filter to specific task(s) (repeatable)
+  --all-tasks           Run all ${ALL_TASKS.length} tasks (default: ${CORE_TASKS.length} core tasks)
   --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal | stale-context | misleading-context | with-diff-context | with-brief-context
+  --all-conditions      Run all 8 conditions (default: with-context, without-context, placebo-minimal)
   --prompt-style <s>    Filter: detailed | opaque (default: both)
   --repetitions <n>     Repetitions per combination (default: 7)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
   --seed <n>            Random seed for run order (default: random)
   --max-turns <n>       Max turns per task (default: 25)
   --max-tokens <n>      Max output tokens per turn (default: 4096)
-  --model <m>           Model ID (default: claude-sonnet-4-5-20250929)
+  --model <m>           Model ID (default: claude-sonnet-4-6)
   --output-dir <d>      Output directory (default: results/)
   --resume              Resume from last checkpoint
   --list-tasks          List all available tasks and exit
@@ -76,8 +78,10 @@ async function main() {
       seed: { type: "string" },
       "max-turns": { type: "string", default: "25" },
       "max-tokens": { type: "string", default: "4096" },
-      model: { type: "string", default: "claude-sonnet-4-5-20250929" },
+      model: { type: "string", default: "claude-sonnet-4-6" },
       "output-dir": { type: "string", default: "results" },
+      "all-tasks": { type: "boolean", default: false },
+      "all-conditions": { type: "boolean", default: false },
       "cache-cooldown": { type: "string", default: "0" },
       resume: { type: "boolean", default: false },
       "list-tasks": { type: "boolean", default: false },
@@ -105,9 +109,24 @@ async function main() {
   }
 
   const validConditions = new Set<string>(["with-context", "without-context", "placebo-random", "placebo-minimal", "stale-context", "misleading-context", "with-diff-context", "with-brief-context"]);
-  const conditionFilter = (values.condition ?? []).filter(
+  const explicitConditions = (values.condition ?? []).filter(
     (c): c is Condition => validConditions.has(c),
   );
+
+  const DEFAULT_CONDITIONS: Condition[] = ["with-context", "without-context", "placebo-minimal"];
+  const ALL_CONDITIONS: Condition[] = [
+    "with-context", "without-context", "placebo-random", "placebo-minimal",
+    "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
+  ];
+
+  let conditionFilter: Condition[];
+  if (explicitConditions.length > 0) {
+    conditionFilter = explicitConditions;
+  } else if (values["all-conditions"]) {
+    conditionFilter = ALL_CONDITIONS;
+  } else {
+    conditionFilter = DEFAULT_CONDITIONS;
+  }
 
   const validPromptStyles = new Set<string>(["detailed", "opaque"]);
   const promptStyleFilter = (values["prompt-style"] ?? []).filter(
@@ -127,7 +146,11 @@ async function main() {
     pricing: getPricingForModel(values.model!),
     cacheCooldownMs: parseInt(values["cache-cooldown"]!, 10),
     repoFilter: values.repo ?? [],
-    taskFilter: values.task ?? [],
+    taskFilter: (values.task ?? []).length > 0
+      ? values.task!
+      : values["all-tasks"]
+        ? []
+        : CORE_TASKS.map((t) => t.id),
     conditionFilter,
     promptStyleFilter,
     dryRun: values["dry-run"]!,
