@@ -1,14 +1,10 @@
 # clarte-benchmark
 
-Benchmark harness for measuring the impact of [Clart&eacute;](https://github.com/michaelabrt/clarte)-generated context files on AI coding agent performance.
+Paired A/B benchmark measuring how [Clart&eacute;](https://github.com/michaelabrt/clarte)-generated context files affect AI coding agent cost, speed and correctness.
 
-Runs identical coding tasks **with** and **without** Clart&eacute; context, then compares cost, speed, token usage, tool calls, and correctness across conditions with proper statistical testing.
+Runs identical coding tasks across multiple conditions, then compares cost, speed, token usage, tool calls and correctness with proper statistical testing.
 
-## Results
-
-> Results will be published after completing the benchmark stabilization roadmap. See [ROADMAP.md](ROADMAP.md) for progress.
->
-> **Preliminary findings** (pre-stabilization, small sample): Bug-fix tasks show ~59% cost reduction and ~41% duration reduction with context. The agent goes straight to relevant files instead of exploring the entire codebase.
+**Preliminary findings** (pre-stabilization, small sample): bug-fix tasks show **~59% cost reduction** and **~41% duration reduction** with context. The agent goes straight to relevant files instead of exploring the entire codebase. Full results will be published after completing the [stabilization roadmap](ROADMAP.md).
 
 ## How It Works
 
@@ -27,25 +23,30 @@ For each task, the harness:
 
 1. Clones the fixture repository to a temporary workspace
 2. Runs `npm install`
-3. **Without context:** Gives the agent only the task prompt
-4. **With context:** Runs `clarte --force` first, then injects the generated `CLAUDE.md` into the system prompt
-5. Lets the agent work for up to 25 turns (tool calls execute in parallel)
-6. Evaluates the result against task-specific criteria (content match, test pass, function behavior, typecheck)
-7. Records tokens, cost, duration, tool call patterns, and pass/fail
-8. Computes statistical significance (paired Wilcoxon signed-rank, Fisher's exact) and effect sizes (Cliff's delta)
+3. Gives the agent the task prompt under the selected condition (see below)
+4. Lets the agent work for up to 25 turns (tool calls execute in parallel)
+5. Evaluates the result against task-specific criteria (content match, test pass, function behavior, typecheck)
+6. Records tokens, cost, duration, tool call patterns and pass/fail
+7. Computes statistical significance and effect sizes
 
 Each combination is repeated multiple times (default: 7) with randomized condition ordering to eliminate temporal bias. Optional warmup reps can be discarded. Results are aggregated with median and BCa bootstrap confidence intervals, and deltas are tested for statistical significance.
 
-## Statistical Methods
+## Conditions
 
-| Method | Purpose |
-|--------|---------|
-| **Wilcoxon signed-rank** | Primary paired test for metric differences (sessions matched by taskId + repetition) |
-| **Mann-Whitney U** | Fallback unpaired test when < 5 pairs can be matched |
-| **Fisher's exact** | Test significance of pass rate differences |
-| **BCa bootstrap CI** | 95% confidence intervals for medians (10,000 resamples) |
-| **Cliff's delta** | Non-parametric effect size (negligible/small/medium/large) |
-| **Benjamini-Hochberg** | FDR correction across all tests within a report |
+Each task runs under one or more experimental conditions to isolate what drives performance differences:
+
+| Condition | What the agent gets |
+|-----------|-------------------|
+| `without-context` | Task prompt only (baseline) |
+| `with-context` | Runs `clarte --force`, injects the generated `CLAUDE.md` into the system prompt |
+| `with-diff-context` | Injects diff-mode context (`clarte --diff`) scoped to changed files |
+| `with-print-context` | Injects compact print-mode output (`clarte print`) |
+| `placebo-random` | Injects a random, irrelevant context file (controls for prompt length effects) |
+| `placebo-minimal` | Injects a minimal stub context file (controls for structural priming) |
+| `stale-context` | Injects a Clart&eacute; context generated from an older commit |
+| `misleading-context` | Injects a context file from a different project entirely |
+
+The placebo and adversarial conditions test whether improvements come from the actual content of the context file or just from having extra text in the prompt.
 
 ## Tasks
 
@@ -64,7 +65,7 @@ Each combination is repeated multiple times (default: 7) with randomized conditi
 | `test-disabled-colors` | picocolors | test-writing | medium | Test the `createColors(false)` disabled code path |
 | `test-tty-detection` | picocolors | test-writing | medium | Test TTY-based color detection (gap in existing test suite) |
 
-Each task has both a **detailed** variant (names files, functions, symptoms) and an **opaque** variant (deliberately vague — the agent must explore to find where to work). Use `--prompt-style detailed` or `--prompt-style opaque` to filter. Total: 24 tasks (12 detailed + 12 opaque).
+Each task has both a **detailed** variant (names files, functions, symptoms) and an **opaque** variant (deliberately vague; the agent must explore to find where to work). Use `--prompt-style detailed` or `--prompt-style opaque` to filter. Total: 24 tasks (12 detailed + 12 opaque).
 
 Each task has multiple evaluators (file existence, content matching, test execution, test count, function behavior, typecheck) to prevent false positives.
 
@@ -126,7 +127,7 @@ npm run bench -- --resume
 --dry-run             Estimate costs without making API calls
 --repo <id>           Filter to specific repo(s) (repeatable)
 --task <id>           Filter to specific task(s) (repeatable)
---condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal | stale-context | misleading-context | with-diff-context | with-brief-context
+--condition <c>       Filter by condition (see Conditions table)
 --prompt-style <s>    Filter: detailed | opaque (default: both)
 --repetitions <n>     Repetitions per combination (default: 7)
 --warmup-reps <n>     Warmup reps to discard (default: 0)
@@ -139,15 +140,6 @@ npm run bench -- --resume
 --list-tasks          List all available tasks and exit
 -v, --verbose         Verbose output
 ```
-
-## Reports
-
-Reports are saved to `results/` as versioned files:
-
-- `benchmark-v{clarteVersion}-{date}.json` — Full machine-readable data
-- `benchmark-v{clarteVersion}-{date}.md` — Human-readable markdown with tables
-
-Each report includes system metadata (Node version, OS, CPU, memory), the Clart&eacute; version and git SHA, confidence intervals, p-values, and effect sizes for all comparisons. Results are stratified by difficulty and category when multiple strata exist.
 
 ## Metrics
 
@@ -168,6 +160,15 @@ Each report includes system metadata (Node version, OS, CPU, memory), the Clart&
 | **Pass rate** | Percentage of runs that pass all evaluators |
 | **Score** | Partial credit (0.0-1.0) based on fraction of evaluators passed |
 
+## Reports
+
+Reports are saved to `results/` as versioned files:
+
+- `benchmark-v{clarteVersion}-{date}.json` -- Full machine-readable data
+- `benchmark-v{clarteVersion}-{date}.md` -- Human-readable markdown with tables
+
+Each report includes system metadata (Node version, OS, CPU, memory), the Clart&eacute; version and git SHA, confidence intervals, p-values and effect sizes for all comparisons. Results are stratified by difficulty and category when multiple strata exist.
+
 ## Evaluators
 
 | Type | Description |
@@ -180,6 +181,20 @@ Each report includes system metadata (Node version, OS, CPU, memory), the Clart&
 | `typecheck` | Run `tsc --noEmit` and verify no type errors |
 | `diff-check` | Verify expected files were modified via `git diff` |
 | `coverage-minimum` | Validate test coverage meets a minimum threshold |
+
+<details>
+<summary><strong>Statistical Methods</strong></summary>
+
+| Method | Purpose |
+|--------|---------|
+| **Wilcoxon signed-rank** | Primary paired test for metric differences (sessions matched by taskId + repetition) |
+| **Mann-Whitney U** | Fallback unpaired test when < 5 pairs can be matched |
+| **Fisher's exact** | Test significance of pass rate differences |
+| **BCa bootstrap CI** | 95% confidence intervals for medians (10,000 resamples) |
+| **Cliff's delta** | Non-parametric effect size (negligible/small/medium/large) |
+| **Benjamini-Hochberg** | FDR correction across all tests within a report |
+
+</details>
 
 ## Development
 
