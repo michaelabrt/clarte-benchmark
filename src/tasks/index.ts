@@ -4,7 +4,6 @@ import { ADD_FEATURE_TASKS } from "./add-feature.js";
 import { HARD_TASKS } from "./hard.js";
 import { TEST_WRITING_TASKS } from "./test-writing.js";
 import { LARGE_PROJECT_TASKS } from "./large-project.js";
-import { PICOCOLORS_TASKS } from "./picocolors.js";
 import { ZOD_TASKS } from "./zod.js";
 
 export const ALL_TASKS: TaskDefinition[] = [
@@ -13,7 +12,6 @@ export const ALL_TASKS: TaskDefinition[] = [
   ...HARD_TASKS,
   ...TEST_WRITING_TASKS,
   ...LARGE_PROJECT_TASKS,
-  ...PICOCOLORS_TASKS,
   ...ZOD_TASKS,
 ];
 
@@ -37,9 +35,9 @@ const CORE_TASK_IDS = new Set([
   // hard / refactor / medium-ts-api
   "medium-ts-api:multi-file-error-refactor",
   "medium-ts-api:multi-file-error-refactor:opaque",
-  // medium / test-writing / picocolors
-  "picocolors:test-tty-detection",
-  "picocolors:test-tty-detection:opaque",
+  // medium / bug-fix / large-ts-project
+  "large-ts-project:fix-relative-time",
+  "large-ts-project:fix-relative-time:opaque",
 ]);
 
 export const CORE_TASKS: TaskDefinition[] = ALL_TASKS.filter((t) =>

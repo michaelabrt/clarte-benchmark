@@ -540,7 +540,7 @@ Pricing definitions: `src/cost.ts`. Use version-pinned model IDs to avoid silent
 ## CLI Defaults
 
 - **Model**: `claude-sonnet-4-6`
-- **Tasks**: 12 core tasks (`CORE_TASKS` in `src/tasks/index.ts`). Use `--all-tasks` for full 24.
+- **Tasks**: 12 core tasks (`CORE_TASKS` in `src/tasks/index.ts`), all local fixtures (2 repos). Use `--all-tasks` for the full set.
 - **Conditions**: `with-context`, `without-context`, `placebo-minimal`. Use `--all-conditions` for all 8.
 - **Repetitions**: 7
 - **Max turns**: 25, **Max tokens**: 4096, **Temperature**: 0

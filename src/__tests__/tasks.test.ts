@@ -92,7 +92,7 @@ describe("task registry", () => {
     const difficulties = new Set(CORE_TASKS.map((t) => t.difficulty));
     const styles = new Set(CORE_TASKS.map((t) => t.promptStyle));
 
-    expect(repos.size).toBeGreaterThanOrEqual(3);
+    expect(repos.size).toBeGreaterThanOrEqual(2);
     expect(categories.size).toBeGreaterThanOrEqual(3);
     expect(difficulties.size).toBeGreaterThanOrEqual(3);
     expect(styles.has("detailed")).toBe(true);
