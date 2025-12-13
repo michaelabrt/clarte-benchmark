@@ -11,7 +11,7 @@ export const HARD_TASKS: TaskDefinition[] = [
     prompt: `Refactor the error handling across the API client to use a centralized error mapper.
 
 Requirements:
-- Create a new \`error-mapper.ts\` utility that maps HTTP status codes to the appropriate error classes
+- Create \`src/utils/error-mapper.ts\` that maps HTTP status codes to the appropriate error classes
 - Refactor \`client.ts\` to use the error mapper instead of inline status checks
 - Refactor \`retry.ts\` to use \`isRetryable()\` from errors.ts instead of duplicating retry logic
 - Ensure the error mapper handles all existing error types: RateLimitError, AuthenticationError, NotFoundError, ValidationError
@@ -21,16 +21,16 @@ Requirements:
     evaluators: [
       {
         type: "file-exists",
-        params: { path: "src/error-mapper.ts" },
+        params: { path: "src/utils/error-mapper.ts" },
         description: "error-mapper.ts was created",
       },
       {
         type: "diff-check",
         params: {
-          expectedModified: ["src/client.ts", "src/error-mapper.ts"],
-          description: "Agent modified client.ts and created error-mapper.ts",
+          expectedModified: ["src/client.ts"],
+          description: "Agent modified client.ts",
         },
-        description: "Expected files were modified",
+        description: "client.ts was modified",
       },
       {
         type: "test-pass",
