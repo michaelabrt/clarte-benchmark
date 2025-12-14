@@ -543,7 +543,7 @@ Pricing definitions: `src/cost.ts`. Use version-pinned model IDs to avoid silent
 - **Tasks**: 12 core tasks (`CORE_TASKS` in `src/tasks/index.ts`), all local fixtures (2 repos). Use `--all-tasks` for the full set.
 - **Conditions**: `with-context`, `without-context`, `placebo-minimal`. Use `--all-conditions` for all 8.
 - **Repetitions**: 7
-- **Max turns**: 25, **Max tokens**: 4096, **Temperature**: 0
+- **Max turns**: 25, **Max tokens**: 8192, **Temperature**: 0
 
 Default run: 12 tasks × 3 conditions × 7 reps = **252 sessions** (~$148 Sonnet, ~$49 Haiku).
 

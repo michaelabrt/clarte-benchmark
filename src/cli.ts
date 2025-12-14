@@ -49,7 +49,7 @@ ${pc.bold("Options:")}
   --warmup-reps <n>     Warmup reps to discard (default: 0)
   --seed <n>            Random seed for run order (default: random)
   --max-turns <n>       Max turns per task (default: 25)
-  --max-tokens <n>      Max output tokens per turn (default: 4096)
+  --max-tokens <n>      Max output tokens per turn (default: 8192)
   --model <m>           Model ID (default: claude-sonnet-4-6)
   --output-dir <d>      Output directory (default: results/)
   --max-cost <usd>      Maximum cumulative cost before stopping (e.g., --max-cost 50)
@@ -79,7 +79,7 @@ async function main() {
       "warmup-reps": { type: "string", default: "0" },
       seed: { type: "string" },
       "max-turns": { type: "string", default: "25" },
-      "max-tokens": { type: "string", default: "4096" },
+      "max-tokens": { type: "string", default: "8192" },
       model: { type: "string", default: "claude-sonnet-4-6" },
       "output-dir": { type: "string", default: "results" },
       "all-tasks": { type: "boolean", default: false },
