@@ -54,7 +54,11 @@ export type Condition =
   | "stale-context"
   | "misleading-context"
   | "with-diff-context"
-  | "with-brief-context";
+  | "with-brief-context"
+  | "ablation-snapshot"
+  | "ablation-conventions"
+  | "ablation-test-mapping"
+  | "ablation-architecture";
 
 // ── Metrics ──
 

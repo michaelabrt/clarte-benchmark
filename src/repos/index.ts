@@ -276,6 +276,28 @@ export async function generateClarteBriefContext(workDir: string): Promise<strin
   return output.toString("utf-8");
 }
 
+/**
+ * Generate context using `clarte --force --include=SECTION` for ablation studies.
+ * Produces the default budgeted context with one additional section promoted to P0.
+ */
+export async function generateClarteAblationContext(
+  workDir: string,
+  includeSection: string,
+): Promise<string> {
+  await ensureClarteConfig(workDir);
+  execSync(`clarte --force --include=${includeSection}`, {
+    cwd: workDir,
+    timeout: 120_000,
+    stdio: "pipe",
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const claudeMdPath = join(workDir, "CLAUDE.md");
+  const content = await readFile(claudeMdPath, "utf-8");
+  await removeClarteArtifacts(workDir);
+  return content;
+}
+
 export async function cleanupWorkspace(workDir: string): Promise<void> {
   await rm(workDir, { recursive: true, force: true });
 }

@@ -29,6 +29,7 @@ import {
   generateMisleadingContext,
   generateClarteDiffContext,
   generateClarteBriefContext,
+  generateClarteAblationContext,
   cleanupWorkspace,
   removeClarteArtifacts,
 } from "./repos/index.js";
@@ -45,6 +46,15 @@ import {
 } from "./stats.js";
 import { computeFixtureChecksum } from "./checksum.js";
 import type { StatisticalTest } from "./types.js";
+
+// ── Ablation section mapping ──
+
+const ABLATION_MAP: Partial<Record<Condition, string>> = {
+  "ablation-snapshot": "code-snapshot",
+  "ablation-conventions": "conventions",
+  "ablation-test-mapping": "test-mapping",
+  "ablation-architecture": "architecture",
+};
 
 // ── Retry ──
 
@@ -556,6 +566,21 @@ export async function runBenchmark(
           if (!unit.isWarmup) skippedSessions++;
           console.log();
           continue;
+        }
+      } else {
+        const ablationSection = ABLATION_MAP[condition];
+        if (ablationSection) {
+          if (config.verbose) {
+            console.log(pc.dim(`  Generating clarte ablation context (+${ablationSection})...`));
+          }
+          try {
+            contextContent = await generateClarteAblationContext(workDir, ablationSection);
+          } catch (err) {
+            console.log(pc.red(`  SKIP: clarte ablation failed: ${(err as Error).message}`));
+            if (!unit.isWarmup) skippedSessions++;
+            console.log();
+            continue;
+          }
         }
       }
 

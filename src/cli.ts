@@ -42,8 +42,10 @@ ${pc.bold("Options:")}
   --repo <id>           Filter to specific repo(s) (repeatable)
   --task <id>           Filter to specific task(s) (repeatable)
   --all-tasks           Run all ${ALL_TASKS.length} tasks (default: ${CORE_TASKS.length} core tasks)
-  --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal | stale-context | misleading-context | with-diff-context | with-brief-context
-  --all-conditions      Run all 8 conditions (default: with-context, without-context, placebo-minimal, with-brief-context)
+  --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal |
+                        stale-context | misleading-context | with-diff-context | with-brief-context |
+                        ablation-snapshot | ablation-conventions | ablation-test-mapping | ablation-architecture
+  --all-conditions      Run all 12 conditions (default: with-context, without-context, placebo-minimal)
   --prompt-style <s>    Filter: detailed | opaque (default: both)
   --repetitions <n>     Repetitions per combination (default: 7)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
@@ -112,15 +114,20 @@ async function main() {
     process.exit(0);
   }
 
-  const validConditions = new Set<string>(["with-context", "without-context", "placebo-random", "placebo-minimal", "stale-context", "misleading-context", "with-diff-context", "with-brief-context"]);
+  const validConditions = new Set<string>([
+    "with-context", "without-context", "placebo-random", "placebo-minimal",
+    "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
+    "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
+  ]);
   const explicitConditions = (values.condition ?? []).filter(
     (c): c is Condition => validConditions.has(c),
   );
 
-  const DEFAULT_CONDITIONS: Condition[] = ["with-context", "without-context", "placebo-minimal", "with-brief-context"];
+  const DEFAULT_CONDITIONS: Condition[] = ["with-context", "without-context", "placebo-minimal"];
   const ALL_CONDITIONS: Condition[] = [
     "with-context", "without-context", "placebo-random", "placebo-minimal",
     "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
+    "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
   ];
 
   let conditionFilter: Condition[];
