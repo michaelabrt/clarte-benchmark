@@ -43,7 +43,7 @@ ${pc.bold("Options:")}
   --task <id>           Filter to specific task(s) (repeatable)
   --all-tasks           Run all ${ALL_TASKS.length} tasks (default: ${CORE_TASKS.length} core tasks)
   --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal | stale-context | misleading-context | with-diff-context | with-brief-context
-  --all-conditions      Run all 8 conditions (default: with-context, without-context, placebo-minimal)
+  --all-conditions      Run all 8 conditions (default: with-context, without-context, placebo-minimal, with-brief-context)
   --prompt-style <s>    Filter: detailed | opaque (default: both)
   --repetitions <n>     Repetitions per combination (default: 7)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
@@ -117,7 +117,7 @@ async function main() {
     (c): c is Condition => validConditions.has(c),
   );
 
-  const DEFAULT_CONDITIONS: Condition[] = ["with-context", "without-context", "placebo-minimal"];
+  const DEFAULT_CONDITIONS: Condition[] = ["with-context", "without-context", "placebo-minimal", "with-brief-context"];
   const ALL_CONDITIONS: Condition[] = [
     "with-context", "without-context", "placebo-random", "placebo-minimal",
     "stale-context", "misleading-context", "with-diff-context", "with-brief-context",

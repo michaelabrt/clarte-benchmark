@@ -265,17 +265,15 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
  */
 export async function generateClarteBriefContext(workDir: string): Promise<string> {
   await ensureClarteConfig(workDir);
-  execSync("clarte brief --force", {
+  const output = execSync("clarte brief --force", {
     cwd: workDir,
     timeout: 120_000,
     stdio: "pipe",
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
-  const claudeMdPath = join(workDir, "CLAUDE.md");
-  const content = await readFile(claudeMdPath, "utf-8");
   await removeClarteArtifacts(workDir);
-  return content;
+  return output.toString("utf-8");
 }
 
 export async function cleanupWorkspace(workDir: string): Promise<void> {
