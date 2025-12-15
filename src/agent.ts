@@ -107,12 +107,34 @@ export async function runAgent(options: AgentOptions): Promise<SessionMetrics> {
       (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
     );
 
+    // Detect truncated tool calls when response hit max_tokens.
+    // The last tool_use block may have incomplete JSON input (missing required params).
+    const isTruncated = response.stop_reason === "max_tokens";
+
     if (toolUseBlocks.length > 0) {
       // Execute all tool calls in parallel
       const executions = await Promise.all(
-        toolUseBlocks.map(async (toolUse) => {
+        toolUseBlocks.map(async (toolUse, idx) => {
           const toolName = toolUse.name as ToolName;
           const executor = TOOL_EXECUTORS[toolName];
+
+          // If response was truncated, the last tool_use block likely has incomplete input.
+          // Return an error instead of executing with broken params.
+          if (isTruncated && idx === toolUseBlocks.length - 1) {
+            const inp = toolUse.input as Record<string, unknown>;
+            const hasContent = toolName === "write" ? typeof inp["content"] === "string" : true;
+            const hasCommand = toolName === "bash" ? typeof inp["command"] === "string" : true;
+            if (!hasContent || !hasCommand) {
+              if (config.verbose) {
+                console.log(pc.dim(`    ${toolName}(...) TRUNCATED — skipping`));
+              }
+              return {
+                toolUse,
+                result: null,
+                error: `Error: Response was truncated (max_tokens). The ${toolName} call was incomplete. Please retry with smaller output.`,
+              };
+            }
+          }
 
           if (!executor) {
             return {
@@ -126,18 +148,26 @@ export async function runAgent(options: AgentOptions): Promise<SessionMetrics> {
             console.log(pc.dim(`    ${toolName}(${summarizeInput(toolUse.input as Record<string, unknown>)})`));
           }
 
-          const result = await executor(
-            workspaceDir,
-            toolUse.input as Record<string, unknown>,
-          );
+          try {
+            const result = await executor(
+              workspaceDir,
+              toolUse.input as Record<string, unknown>,
+            );
 
-          // Attach targetPath for file-oriented tools
-          const inp = toolUse.input as Record<string, unknown>;
-          if (toolName === "read" || toolName === "write" || toolName === "edit") {
-            result.record.targetPath = inp["file_path"] as string | undefined;
+            // Attach targetPath for file-oriented tools
+            const inp = toolUse.input as Record<string, unknown>;
+            if (toolName === "read" || toolName === "write" || toolName === "edit") {
+              result.record.targetPath = inp["file_path"] as string | undefined;
+            }
+
+            return { toolUse, result, error: null };
+          } catch (err) {
+            return {
+              toolUse,
+              result: null,
+              error: `Error: ${(err as Error).message}`,
+            };
           }
-
-          return { toolUse, result, error: null };
         }),
       );
 
