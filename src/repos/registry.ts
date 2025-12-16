@@ -33,6 +33,14 @@ export const REPOS: RepoDefinition[] = [
     language: "typescript",
     setupCommand: "pnpm install",
   },
+  {
+    id: "ecommerce-api",
+    gitUrl: null,
+    pinnedCommit: null,
+    fixturePath: "fixtures/ecommerce-api",
+    language: "typescript",
+    setupCommand: "npm ci",
+  },
 ];
 
 export function getRepo(id: string): RepoDefinition | undefined {

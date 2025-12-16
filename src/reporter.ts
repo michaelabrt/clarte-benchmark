@@ -169,6 +169,16 @@ function conditionLabel(c: Condition): string {
     case "misleading-context": return "Misleading Context";
     case "with-diff-context": return "With Diff Context";
     case "with-brief-context": return "With Brief Context";
+    case "ablation-snapshot": return "Ablation (-snapshot)";
+    case "ablation-conventions": return "Ablation (-conventions)";
+    case "ablation-test-mapping": return "Ablation (-test-mapping)";
+    case "ablation-architecture": return "Ablation (-architecture)";
+    case "ablation-guidelines": return "Ablation (-guidelines)";
+    case "ablation-key-files": return "Ablation (-key-files)";
+    case "ablation-dead-files": return "Ablation (-dead-files)";
+    case "ablation-chokepoints": return "Ablation (-chokepoints)";
+    case "ablation-tight-coupling": return "Ablation (-tight-coupling)";
+    case "ablation-cross-cutting": return "Ablation (-cross-cutting)";
   }
 }
 

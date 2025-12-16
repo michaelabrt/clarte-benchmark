@@ -277,15 +277,15 @@ export async function generateClarteBriefContext(workDir: string): Promise<strin
 }
 
 /**
- * Generate context using `clarte --force --include=SECTION` for ablation studies.
- * Produces the default budgeted context with one additional section promoted to P0.
+ * Generate context using `clarte --force --exclude=SECTION` for ablation studies.
+ * Produces the default context with one section removed, testing its value by absence.
  */
 export async function generateClarteAblationContext(
   workDir: string,
-  includeSection: string,
+  excludeSection: string,
 ): Promise<string> {
   await ensureClarteConfig(workDir);
-  execSync(`clarte --force --include=${includeSection}`, {
+  execSync(`clarte --force --exclude=${excludeSection}`, {
     cwd: workDir,
     timeout: 120_000,
     stdio: "pipe",

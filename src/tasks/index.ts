@@ -5,6 +5,7 @@ import { HARD_TASKS } from "./hard.js";
 import { TEST_WRITING_TASKS } from "./test-writing.js";
 import { LARGE_PROJECT_TASKS } from "./large-project.js";
 import { ZOD_TASKS } from "./zod.js";
+import { ECOMMERCE_TASKS } from "./ecommerce.js";
 
 export const ALL_TASKS: TaskDefinition[] = [
   ...BUG_FIX_TASKS,
@@ -13,6 +14,7 @@ export const ALL_TASKS: TaskDefinition[] = [
   ...TEST_WRITING_TASKS,
   ...LARGE_PROJECT_TASKS,
   ...ZOD_TASKS,
+  ...ECOMMERCE_TASKS,
 ];
 
 /**
@@ -38,6 +40,15 @@ const CORE_TASK_IDS = new Set([
   // medium / bug-fix / large-ts-project
   "large-ts-project:fix-relative-time",
   "large-ts-project:fix-relative-time:opaque",
+  // medium / bug-fix / ecommerce-api
+  "ecommerce-api:fix-order-tax",
+  "ecommerce-api:fix-order-tax:opaque",
+  // medium / test-writing / ecommerce-api
+  "ecommerce-api:test-payment-service",
+  "ecommerce-api:test-payment-service:opaque",
+  // medium / add-feature / ecommerce-api
+  "ecommerce-api:add-product-search",
+  "ecommerce-api:add-product-search:opaque",
 ]);
 
 export const CORE_TASKS: TaskDefinition[] = ALL_TASKS.filter((t) =>

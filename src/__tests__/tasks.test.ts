@@ -80,7 +80,7 @@ describe("task registry", () => {
   });
 
   it("CORE_TASKS is a subset of ALL_TASKS", () => {
-    expect(CORE_TASKS.length).toBe(12);
+    expect(CORE_TASKS.length).toBe(18);
     for (const task of CORE_TASKS) {
       expect(ALL_TASKS).toContain(task);
     }

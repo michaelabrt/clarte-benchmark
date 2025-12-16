@@ -44,8 +44,9 @@ ${pc.bold("Options:")}
   --all-tasks           Run all ${ALL_TASKS.length} tasks (default: ${CORE_TASKS.length} core tasks)
   --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal |
                         stale-context | misleading-context | with-diff-context | with-brief-context |
-                        ablation-snapshot | ablation-conventions | ablation-test-mapping | ablation-architecture
-  --all-conditions      Run all 12 conditions (default: with-context, without-context, placebo-minimal)
+                        ablation-{snapshot,conventions,test-mapping,architecture,guidelines,
+                        key-files,dead-files,chokepoints,tight-coupling,cross-cutting}
+  --all-conditions      Run all 18 conditions (default: with-context, without-context, placebo-minimal)
   --prompt-style <s>    Filter: detailed | opaque (default: both)
   --repetitions <n>     Repetitions per combination (default: 7)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
@@ -118,6 +119,8 @@ async function main() {
     "with-context", "without-context", "placebo-random", "placebo-minimal",
     "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
     "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
+    "ablation-guidelines", "ablation-key-files", "ablation-dead-files",
+    "ablation-chokepoints", "ablation-tight-coupling", "ablation-cross-cutting",
   ]);
   const explicitConditions = (values.condition ?? []).filter(
     (c): c is Condition => validConditions.has(c),
@@ -128,6 +131,8 @@ async function main() {
     "with-context", "without-context", "placebo-random", "placebo-minimal",
     "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
     "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
+    "ablation-guidelines", "ablation-key-files", "ablation-dead-files",
+    "ablation-chokepoints", "ablation-tight-coupling", "ablation-cross-cutting",
   ];
 
   let conditionFilter: Condition[];

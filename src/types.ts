@@ -58,7 +58,13 @@ export type Condition =
   | "ablation-snapshot"
   | "ablation-conventions"
   | "ablation-test-mapping"
-  | "ablation-architecture";
+  | "ablation-architecture"
+  | "ablation-guidelines"
+  | "ablation-key-files"
+  | "ablation-dead-files"
+  | "ablation-chokepoints"
+  | "ablation-tight-coupling"
+  | "ablation-cross-cutting";
 
 // ── Metrics ──
 

@@ -47,13 +47,19 @@ import {
 import { computeFixtureChecksum } from "./checksum.js";
 import type { StatisticalTest } from "./types.js";
 
-// ── Ablation section mapping ──
+// ── Ablation section mapping (exclude-based: remove one section to test its value) ──
 
 const ABLATION_MAP: Partial<Record<Condition, string>> = {
   "ablation-snapshot": "code-snapshot",
   "ablation-conventions": "conventions",
   "ablation-test-mapping": "test-mapping",
   "ablation-architecture": "architecture",
+  "ablation-guidelines": "working-guidelines",
+  "ablation-key-files": "key-files",
+  "ablation-dead-files": "dead-files",
+  "ablation-chokepoints": "chokepoints",
+  "ablation-tight-coupling": "tight-coupling",
+  "ablation-cross-cutting": "cross-cutting",
 };
 
 // ── Retry ──
@@ -571,7 +577,7 @@ export async function runBenchmark(
         const ablationSection = ABLATION_MAP[condition];
         if (ablationSection) {
           if (config.verbose) {
-            console.log(pc.dim(`  Generating clarte ablation context (+${ablationSection})...`));
+            console.log(pc.dim(`  Generating clarte ablation context (-${ablationSection})...`));
           }
           try {
             contextContent = await generateClarteAblationContext(workDir, ablationSection);
