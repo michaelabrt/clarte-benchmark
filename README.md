@@ -4,7 +4,70 @@ Paired A/B benchmark measuring how [Clart&eacute;](https://github.com/michaelabr
 
 Runs identical coding tasks across multiple conditions, then compares cost, speed, token usage, tool calls and correctness with proper statistical testing.
 
-**Preliminary findings** (pre-stabilization, small sample): bug-fix tasks show **~59% cost reduction** and **~41% duration reduction** with context. The agent goes straight to relevant files instead of exploring the entire codebase. Full results will be published after completing the [stabilization roadmap](ROADMAP.md).
+## Results
+
+### Claude Sonnet 4.6 - 9 opaque tasks, 3 conditions, 5 repetitions (135 sessions)
+
+| Metric | Without Context | With Context | Delta | p-adj | Effect |
+|--------|----------------|--------------|-------|-------|--------|
+| Cost (median) | $1.08 | **$0.45** | **-58.5%** | <0.001 | medium |
+| Input tokens (median) | 272K | **108K** | **-60.4%** | <0.001 | large |
+| Turns (median) | 16 | **11.5** | **-28.1%** | <0.001 | medium |
+| Duration (median) | 130s | **98s** | **-24.8%** | <0.001 | small |
+| Pass rate | 100% | 93% | -7pp | 0.492 | - |
+
+Aggregate statistics are from the 6-task batch (90 sessions) which was run as a single report with full statistical testing. The 3 ecommerce tasks were run in a separate batch and are included in the per-task breakdown below.
+
+#### Placebo control
+
+A placebo condition uses a generic context file (project name, language, test framework, but no structural analysis). This controls for the effect of simply having additional system prompt content.
+
+| Metric | Without Context | Placebo (Minimal) | Delta | p-adj | Effect |
+|--------|----------------|-------------------|-------|-------|--------|
+| Cost (median) | $1.08 | $1.06 | -1.3% | 0.359 | negligible |
+| Input tokens (median) | 272K | 269K | -1.3% | 0.145 | negligible |
+| Turns (median) | 16 | 14 | -12.5% | 0.083 | small |
+
+The placebo shows no significant cost or token reduction, confirming that the improvement comes from Clarté's structural analysis, not from having any system prompt content.
+
+#### Per-task breakdown
+
+| Task | Repo | Difficulty | Cost Δ | Turns (base → treat) | Pass (base → treat) |
+|------|------|-----------|--------|----------------------|---------------------|
+| test-date-utils | large-ts-project | easy | **-58.2%** | 16 → 10 | 100% → 100% |
+| add-pagination | medium-ts-api | medium | **-48.3%** | 17 → 12 | 100% → 60% |
+| add-product-search | ecommerce-api | medium | **-38.5%** | 25 → 20 | 100% → 60% |
+| test-posts-resource | medium-ts-api | medium | **-37.0%** | 12 → 9 | 100% → 100% |
+| fix-order-tax | ecommerce-api | medium | **-32.7%** | 9 → 7 | 100% → 100% |
+| multi-file-error-refactor | medium-ts-api | hard | **-30.5%** | 23 → 19 | 100% → 100% |
+| fix-relative-time | large-ts-project | medium | **-26.5%** | 20 → 17 | 100% → 100% |
+| fix-task-transition | large-ts-project | medium | **-13.0%** | 8 → 7 | 100% → 100% |
+| test-payment-service | ecommerce-api | medium | +7.6% | 11 → 13 | 80% → 100% |
+
+8 of 9 tasks show cost reduction with context. The effect is largest on tasks requiring broad codebase exploration (test-date-utils, add-product-search) and smallest on tasks where the fix location is quickly discoverable (fix-task-transition). The one outlier (test-payment-service, +7.6%) is a test-writing task on a small codebase where the agent finds the target file quickly regardless of context.
+
+The placebo *hurts* on some tasks: multi-file-error-refactor (+104% cost) and test-date-utils (+20% cost), likely because irrelevant context consumes tokens without directing the agent productively.
+
+#### By category
+
+| Category | Cost Δ | p-adj | Effect |
+|----------|--------|-------|--------|
+| test-writing | **-51.8%** | 0.044 | large |
+| add-feature | **-48.3%** | n<10 | large |
+| refactor | **-30.5%** | n<10 | large |
+| bug-fix | **-23.8%** | 0.044 | large |
+
+### Claude Haiku 4.5 - 3 tasks, 7 repetitions (127 sessions)
+
+| Metric | Without Context | With Context | Delta | Significance |
+|--------|----------------|--------------|-------|--------------|
+| Pass rate | 86% | **95%** | +9pp | - |
+| Turns (median) | 19 | **14** | -26% | p<0.001, medium effect |
+| Cost (median) | $0.35 | **$0.29** | -15% | n.s. |
+
+The effect holds across model tiers. Sonnet shows larger absolute savings because its higher per-token cost ($3/$15 vs $1/$5) amplifies the token reduction.
+
+Full reports with session-level data are in `results/`.
 
 ## How It Works
 
