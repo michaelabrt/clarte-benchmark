@@ -265,7 +265,3 @@ Each report includes system metadata (Node version, OS, CPU, memory), the Clart&
 npm test          # Unit tests (272 tests)
 npm run typecheck # Type checking
 ```
-
-## Roadmap
-
-See [ROADMAP.md](ROADMAP.md) for the full stabilization plan. 8/20 items completed. Blocking items remaining: add real OSS repos (1.3), design harder tasks (1.4), validation run (1.7). Cost and quality improvements are independent and can be done in any order.
