@@ -45,8 +45,10 @@ ${pc.bold("Options:")}
   --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal |
                         stale-context | misleading-context | with-diff-context | with-brief-context |
                         ablation-{snapshot,conventions,test-mapping,architecture,guidelines,
-                        key-files,dead-files,chokepoints,tight-coupling,cross-cutting}
-  --all-conditions      Run all 18 conditions (default: with-context, without-context, placebo-minimal)
+                        key-files,dead-files,chokepoints,tight-coupling,cross-cutting,
+                        instability-feedback,hidden-coupling,hot-files,change-coupling,
+                        layer-consistency,structure,low-value-combined}
+  --all-conditions      Run all 25 conditions (default: with-context, without-context, placebo-minimal)
   --prompt-style <s>    Filter: detailed | opaque (default: both)
   --repetitions <n>     Repetitions per combination (default: 7)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
@@ -121,6 +123,9 @@ async function main() {
     "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
     "ablation-guidelines", "ablation-key-files", "ablation-dead-files",
     "ablation-chokepoints", "ablation-tight-coupling", "ablation-cross-cutting",
+    "ablation-instability-feedback",
+    "ablation-hidden-coupling", "ablation-hot-files", "ablation-change-coupling",
+    "ablation-layer-consistency", "ablation-structure", "ablation-low-value-combined",
   ]);
   const explicitConditions = (values.condition ?? []).filter(
     (c): c is Condition => validConditions.has(c),
@@ -133,6 +138,9 @@ async function main() {
     "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
     "ablation-guidelines", "ablation-key-files", "ablation-dead-files",
     "ablation-chokepoints", "ablation-tight-coupling", "ablation-cross-cutting",
+    "ablation-instability-feedback",
+    "ablation-hidden-coupling", "ablation-hot-files", "ablation-change-coupling",
+    "ablation-layer-consistency", "ablation-structure", "ablation-low-value-combined",
   ];
 
   let conditionFilter: Condition[];

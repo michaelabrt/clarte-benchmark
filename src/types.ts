@@ -64,7 +64,14 @@ export type Condition =
   | "ablation-dead-files"
   | "ablation-chokepoints"
   | "ablation-tight-coupling"
-  | "ablation-cross-cutting";
+  | "ablation-cross-cutting"
+  | "ablation-instability-feedback"
+  | "ablation-hidden-coupling"
+  | "ablation-hot-files"
+  | "ablation-change-coupling"
+  | "ablation-layer-consistency"
+  | "ablation-structure"
+  | "ablation-low-value-combined";
 
 // ── Metrics ──
 

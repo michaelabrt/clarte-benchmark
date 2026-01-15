@@ -30,6 +30,7 @@ import {
   generateClarteDiffContext,
   generateClarteBriefContext,
   generateClarteAblationContext,
+  generateClarteDirectiveAblation,
   cleanupWorkspace,
   removeClarteArtifacts,
 } from "./repos/index.js";
@@ -47,6 +48,12 @@ import {
 import { computeFixtureChecksum } from "./checksum.js";
 import type { StatisticalTest } from "./types.js";
 
+// ── Directive-level ablation (post-process: strip specific lines from full context) ──
+
+const DIRECTIVE_ABLATION_MAP: Partial<Record<Condition, RegExp>> = {
+  "ablation-instability-feedback": /^- `[^`]+` has high dependency instability \(.*\n/gm,
+};
+
 // ── Ablation section mapping (exclude-based: remove one section to test its value) ──
 
 const ABLATION_MAP: Partial<Record<Condition, string>> = {
@@ -60,6 +67,12 @@ const ABLATION_MAP: Partial<Record<Condition, string>> = {
   "ablation-chokepoints": "chokepoints",
   "ablation-tight-coupling": "tight-coupling",
   "ablation-cross-cutting": "cross-cutting",
+  "ablation-hidden-coupling": "hidden-coupling",
+  "ablation-hot-files": "hot-files",
+  "ablation-change-coupling": "change-coupling",
+  "ablation-layer-consistency": "layer-consistency",
+  "ablation-structure": "structure",
+  "ablation-low-value-combined": "dead-files,chokepoints,tight-coupling,hidden-coupling,layer-consistency",
 };
 
 // ── Retry ──
@@ -569,6 +582,19 @@ export async function runBenchmark(
           contextContent = await generateClarteBriefContext(workDir);
         } catch (err) {
           console.log(pc.red(`  SKIP: clarte brief failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) skippedSessions++;
+          console.log();
+          continue;
+        }
+      } else if (DIRECTIVE_ABLATION_MAP[condition]) {
+        const pattern = DIRECTIVE_ABLATION_MAP[condition]!;
+        if (config.verbose) {
+          console.log(pc.dim(`  Generating clarte directive ablation context...`));
+        }
+        try {
+          contextContent = await generateClarteDirectiveAblation(workDir, pattern);
+        } catch (err) {
+          console.log(pc.red(`  SKIP: clarte directive ablation failed: ${(err as Error).message}`));
           if (!unit.isWarmup) skippedSessions++;
           console.log();
           continue;

@@ -179,6 +179,13 @@ function conditionLabel(c: Condition): string {
     case "ablation-chokepoints": return "Ablation (-chokepoints)";
     case "ablation-tight-coupling": return "Ablation (-tight-coupling)";
     case "ablation-cross-cutting": return "Ablation (-cross-cutting)";
+    case "ablation-instability-feedback": return "Ablation (-instability-feedback)";
+    case "ablation-hidden-coupling": return "Ablation (-hidden-coupling)";
+    case "ablation-hot-files": return "Ablation (-hot-files)";
+    case "ablation-change-coupling": return "Ablation (-change-coupling)";
+    case "ablation-layer-consistency": return "Ablation (-layer-consistency)";
+    case "ablation-structure": return "Ablation (-structure)";
+    case "ablation-low-value-combined": return "Ablation (-low-value-combined)";
   }
 }
 
