@@ -118,7 +118,7 @@ async function main() {
   }
 
   const validConditions = new Set<string>([
-    "with-context", "without-context", "placebo-random", "placebo-minimal",
+    "with-context", "with-context-mcp", "without-context", "placebo-random", "placebo-minimal",
     "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
     "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
     "ablation-guidelines", "ablation-key-files", "ablation-dead-files",
@@ -133,7 +133,7 @@ async function main() {
 
   const DEFAULT_CONDITIONS: Condition[] = ["with-context", "without-context", "placebo-minimal"];
   const ALL_CONDITIONS: Condition[] = [
-    "with-context", "without-context", "placebo-random", "placebo-minimal",
+    "with-context", "with-context-mcp", "without-context", "placebo-random", "placebo-minimal",
     "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
     "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
     "ablation-guidelines", "ablation-key-files", "ablation-dead-files",
