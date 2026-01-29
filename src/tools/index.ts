@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { ToolName, ToolExecutor, BaseToolName } from "../types.js";
+import type { ToolName, ToolExecutor } from "../types.js";
 import { executeTool as readTool } from "./read.js";
 import { executeTool as writeTool } from "./write.js";
 import { executeTool as editTool } from "./edit.js";
@@ -7,9 +7,7 @@ import { executeTool as globTool } from "./glob.js";
 import { executeTool as grepTool } from "./grep.js";
 import { executeTool as bashTool } from "./bash.js";
 
-export { MCP_TOOL_DEFINITIONS, MCP_TOOL_EXECUTORS } from "./mcp.js";
-
-export const TOOL_EXECUTORS: Record<BaseToolName, ToolExecutor> = {
+export const TOOL_EXECUTORS: Record<ToolName, ToolExecutor> = {
   read: readTool,
   write: writeTool,
   edit: editTool,

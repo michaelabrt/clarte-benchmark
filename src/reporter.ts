@@ -186,6 +186,7 @@ function conditionLabel(c: Condition): string {
     case "ablation-layer-consistency": return "Ablation (-layer-consistency)";
     case "ablation-structure": return "Ablation (-structure)";
     case "ablation-low-value-combined": return "Ablation (-low-value-combined)";
+    case "with-per-file-docs": return "With Per-File Docs";
   }
 }
 

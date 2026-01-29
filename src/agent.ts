@@ -5,7 +5,6 @@ import type {
   TokenUsage,
   ToolCallRecord,
   ToolName,
-  ToolExecutor,
   SessionMetrics,
   EvaluationResult,
   ModelPricing,
@@ -36,10 +35,6 @@ interface AgentOptions {
   evaluation: EvaluationResult;
   pricing: ModelPricing;
   setupDurationMs: number;
-  /** Extra tool definitions to add (e.g. MCP tools) */
-  extraToolDefinitions?: Anthropic.Tool[];
-  /** Extra tool executors to add (keyed by tool name) */
-  extraToolExecutors?: Record<string, ToolExecutor>;
 }
 
 export async function runAgent(options: AgentOptions): Promise<SessionMetrics> {
@@ -54,24 +49,14 @@ export async function runAgent(options: AgentOptions): Promise<SessionMetrics> {
     repetition,
     pricing,
     setupDurationMs,
-    extraToolDefinitions,
-    extraToolExecutors,
   } = options;
 
   const client = new Anthropic();
   const collector = createMetricsCollector();
 
-  // Merge standard + extra tools
-  const allToolDefs = extraToolDefinitions
-    ? [...TOOL_DEFINITIONS, ...extraToolDefinitions]
-    : TOOL_DEFINITIONS;
-  const allToolExecs: Record<string, ToolExecutor> = extraToolExecutors
-    ? { ...TOOL_EXECUTORS, ...extraToolExecutors }
-    : TOOL_EXECUTORS;
-
   let systemPrompt = BASE_SYSTEM_PROMPT;
   if (contextContent) {
-    systemPrompt += `\n\n---\n\nThe following is the project's context file (CLAUDE.md) which describes the codebase architecture, patterns, and conventions:\n\n${contextContent}`;
+    systemPrompt += `\n\n---\n\nThe following is the project's context file which describes the codebase architecture, patterns, and conventions:\n\n${contextContent}`;
   }
 
   const messages: Anthropic.MessageParam[] = [
@@ -99,8 +84,8 @@ export async function runAgent(options: AgentOptions): Promise<SessionMetrics> {
           cache_control: { type: "ephemeral" },
         },
       ],
-      tools: allToolDefs.map((tool, i) =>
-        i === allToolDefs.length - 1
+      tools: TOOL_DEFINITIONS.map((tool, i) =>
+        i === TOOL_DEFINITIONS.length - 1
           ? { ...tool, cache_control: { type: "ephemeral" as const } }
           : tool,
       ),
@@ -131,7 +116,7 @@ export async function runAgent(options: AgentOptions): Promise<SessionMetrics> {
       const executions = await Promise.all(
         toolUseBlocks.map(async (toolUse, idx) => {
           const toolName = toolUse.name as ToolName;
-          const executor = allToolExecs[toolName];
+          const executor = TOOL_EXECUTORS[toolName];
 
           // If response was truncated, the last tool_use block likely has incomplete input.
           // Return an error instead of executing with broken params.

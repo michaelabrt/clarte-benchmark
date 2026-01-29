@@ -7,6 +7,19 @@ import type { RepoDefinition } from "../types.js";
 
 const BENCHMARK_ROOT = resolve(import.meta.dirname, "../..");
 
+/**
+ * Resolve the path to the clarte-generated context file.
+ * Clarte writes to .claude/rules/clarte.md (preferred). Fall back to
+ * CLAUDE.md for backward compatibility with older fixtures.
+ */
+function resolveContextPath(workDir: string): string {
+  const rulesPath = join(workDir, ".claude", "rules", "clarte.md");
+  if (existsSync(rulesPath)) return rulesPath;
+  const claudeMd = join(workDir, "CLAUDE.md");
+  if (existsSync(claudeMd)) return claudeMd;
+  return rulesPath; // fallback (will throw on read, surfacing the real error)
+}
+
 export async function prepareWorkspace(repo: RepoDefinition): Promise<string> {
   const workDir = await mkdtemp(join(tmpdir(), `clarte-bench-${repo.id}-`));
 
@@ -85,9 +98,9 @@ export async function generateClarteContext(workDir: string): Promise<string> {
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
-  // Read the generated CLAUDE.md then remove artifacts to prevent agent from reading them directly
-  const claudeMdPath = join(workDir, "CLAUDE.md");
-  const content = await readFile(claudeMdPath, "utf-8");
+  // Read the generated context then remove artifacts to prevent agent from reading them directly
+  const contextPath = resolveContextPath(workDir);
+  const content = await readFile(contextPath, "utf-8");
   await removeClarteArtifacts(workDir);
   return content;
 }
@@ -98,32 +111,12 @@ export async function generateClarteContext(workDir: string): Promise<string> {
  */
 export async function removeClarteArtifacts(workDir: string): Promise<void> {
   await rm(join(workDir, "CLAUDE.md"), { force: true });
+  await rm(join(workDir, ".claude", "rules", "clarte.md"), { force: true });
   await rm(join(workDir, ".clarte"), { recursive: true, force: true });
 }
 
 /**
- * Generate clarte context for MCP condition: returns CLAUDE.md content
- * and keeps .clarte/graph.json in the workspace for MCP tool queries.
- * Only CLAUDE.md is removed (to prevent direct filesystem access).
- */
-export async function generateClarteContextWithGraph(workDir: string): Promise<string> {
-  await ensureClarteConfig(workDir);
-  execSync("clarte --force", {
-    cwd: workDir,
-    timeout: 120_000,
-    stdio: "pipe",
-    env: { ...process.env, CLARTE_THEME: "dark" },
-  });
-
-  const claudeMdPath = join(workDir, "CLAUDE.md");
-  const content = await readFile(claudeMdPath, "utf-8");
-  // Remove CLAUDE.md but keep .clarte/ (graph.json needed by MCP tools)
-  await rm(claudeMdPath, { force: true });
-  return content;
-}
-
-/**
- * Generate a placebo CLAUDE.md describing a completely unrelated project.
+ * Generate a placebo context file describing a completely unrelated project.
  * This tests whether agents blindly follow irrelevant context.
  */
 export function generatePlaceboRandom(): string {
@@ -152,7 +145,7 @@ DjangoShop is a Python/Django e-commerce platform using PostgreSQL, Celery for a
 }
 
 /**
- * Generate a minimal placebo CLAUDE.md with almost no useful information.
+ * Generate a minimal placebo context file with almost no useful information.
  * This tests the baseline value of having *any* context file.
  */
 export function generatePlaceboMinimal(language: string, testFramework: string): string {
@@ -160,7 +153,7 @@ export function generatePlaceboMinimal(language: string, testFramework: string):
 }
 
 /**
- * Generate a stale CLAUDE.md referencing files and functions that have been
+ * Generate a stale context file referencing files and functions that have been
  * renamed or deleted. Tests whether agents recover from outdated context.
  */
 export function generateStaleContext(language: string): string {
@@ -193,7 +186,7 @@ export function generateStaleContext(language: string): string {
 }
 
 /**
- * Generate a misleading CLAUDE.md with subtly incorrect information.
+ * Generate a misleading context file with subtly incorrect information.
  * Tests whether agents can recover from wrong context.
  */
 export function generateMisleadingContext(language: string): string {
@@ -263,13 +256,13 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
     stdio: ["pipe", "pipe", "pipe"],
   });
 
-  // Read the generated CLAUDE.md (--diff appends diff context to the normal output)
-  const claudeMdPath = join(workDir, "CLAUDE.md");
+  // Read the generated context (--diff appends diff context to the normal output)
+  const contextPath = resolveContextPath(workDir);
   let content: string;
   try {
-    content = await readFile(claudeMdPath, "utf-8");
+    content = await readFile(contextPath, "utf-8");
   } catch {
-    // If no CLAUDE.md produced, use stdout
+    // If no context file produced, use stdout
     content = output;
   }
 
@@ -313,8 +306,8 @@ export async function generateClarteAblationContext(
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
-  const claudeMdPath = join(workDir, "CLAUDE.md");
-  const content = await readFile(claudeMdPath, "utf-8");
+  const contextPath = resolveContextPath(workDir);
+  const content = await readFile(contextPath, "utf-8");
   await removeClarteArtifacts(workDir);
   return content;
 }
@@ -336,10 +329,32 @@ export async function generateClarteDirectiveAblation(
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
-  const claudeMdPath = join(workDir, "CLAUDE.md");
-  let content = await readFile(claudeMdPath, "utf-8");
+  const contextPath = resolveContextPath(workDir);
+  let content = await readFile(contextPath, "utf-8");
   content = content.replace(pattern, "");
   await removeClarteArtifacts(workDir);
+  return content;
+}
+
+/**
+ * Generate clarte context for per-file-docs condition: returns context content
+ * and keeps .clarte/docs/ in the workspace for on-demand file reads.
+ * Removes context file and graph.json but preserves per-file docs.
+ */
+export async function generateClarteContextWithDocs(workDir: string): Promise<string> {
+  await ensureClarteConfig(workDir);
+  execSync("clarte --force", {
+    cwd: workDir,
+    timeout: 120_000,
+    stdio: "pipe",
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const contextPath = resolveContextPath(workDir);
+  const content = await readFile(contextPath, "utf-8");
+  // Remove context file and graph.json but keep .clarte/docs/
+  await rm(contextPath, { force: true });
+  await rm(join(workDir, ".clarte", "graph.json"), { force: true });
   return content;
 }
 

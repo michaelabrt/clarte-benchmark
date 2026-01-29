@@ -42,8 +42,9 @@ ${pc.bold("Options:")}
   --repo <id>           Filter to specific repo(s) (repeatable)
   --task <id>           Filter to specific task(s) (repeatable)
   --all-tasks           Run all ${ALL_TASKS.length} tasks (default: ${CORE_TASKS.length} core tasks)
-  --condition <c>       Filter: with-context | without-context | placebo-random | placebo-minimal |
-                        stale-context | misleading-context | with-diff-context | with-brief-context |
+  --condition <c>       Filter: with-context | without-context | with-per-file-docs |
+                        placebo-random | placebo-minimal | stale-context | misleading-context |
+                        with-diff-context | with-brief-context |
                         ablation-{snapshot,conventions,test-mapping,architecture,guidelines,
                         key-files,dead-files,chokepoints,tight-coupling,cross-cutting,
                         instability-feedback,hidden-coupling,hot-files,change-coupling,
@@ -118,7 +119,8 @@ async function main() {
   }
 
   const validConditions = new Set<string>([
-    "with-context", "with-context-mcp", "without-context", "placebo-random", "placebo-minimal",
+    "with-context", "without-context", "with-per-file-docs",
+    "placebo-random", "placebo-minimal",
     "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
     "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
     "ablation-guidelines", "ablation-key-files", "ablation-dead-files",
@@ -133,7 +135,8 @@ async function main() {
 
   const DEFAULT_CONDITIONS: Condition[] = ["with-context", "without-context", "placebo-minimal"];
   const ALL_CONDITIONS: Condition[] = [
-    "with-context", "with-context-mcp", "without-context", "placebo-random", "placebo-minimal",
+    "with-context", "without-context", "with-per-file-docs",
+    "placebo-random", "placebo-minimal",
     "stale-context", "misleading-context", "with-diff-context", "with-brief-context",
     "ablation-snapshot", "ablation-conventions", "ablation-test-mapping", "ablation-architecture",
     "ablation-guidelines", "ablation-key-files", "ablation-dead-files",

@@ -23,7 +23,6 @@ import {
   prepareWorkspace,
   runSetupCommand,
   generateClarteContext,
-  generateClarteContextWithGraph,
   generatePlaceboRandom,
   generatePlaceboMinimal,
   generateStaleContext,
@@ -32,11 +31,11 @@ import {
   generateClarteBriefContext,
   generateClarteAblationContext,
   generateClarteDirectiveAblation,
+  generateClarteContextWithDocs,
   cleanupWorkspace,
   removeClarteArtifacts,
 } from "./repos/index.js";
 import { runAgent } from "./agent.js";
-import { MCP_TOOL_DEFINITIONS, MCP_TOOL_EXECUTORS } from "./tools/index.js";
 import { runEvaluators } from "./evaluators/index.js";
 import { estimateDryRunCost } from "./cost.js";
 import {
@@ -545,25 +544,25 @@ export async function runBenchmark(
       // Generate context based on condition
       let contextContent: string | null = null;
       let keepGraphJson = false;
-      if (condition === "with-context-mcp") {
+      if (condition === "with-context") {
         if (config.verbose) {
-          console.log(pc.dim("  Generating clarte context (MCP: keeping graph.json)..."));
+          console.log(pc.dim("  Generating clarte context..."));
         }
         try {
-          contextContent = await generateClarteContextWithGraph(workDir);
-          keepGraphJson = true;
+          contextContent = await generateClarteContext(workDir);
         } catch (err) {
           console.log(pc.red(`  SKIP: clarte generation failed: ${(err as Error).message}`));
           if (!unit.isWarmup) skippedSessions++;
           console.log();
           continue;
         }
-      } else if (condition === "with-context") {
+      } else if (condition === "with-per-file-docs") {
         if (config.verbose) {
-          console.log(pc.dim("  Generating clarte context..."));
+          console.log(pc.dim("  Generating clarte context (per-file docs: keeping .clarte/docs/)..."));
         }
         try {
-          contextContent = await generateClarteContext(workDir);
+          contextContent = await generateClarteContextWithDocs(workDir);
+          keepGraphJson = true; // reuse flag to skip removeClarteArtifacts
         } catch (err) {
           console.log(pc.red(`  SKIP: clarte generation failed: ${(err as Error).message}`));
           if (!unit.isWarmup) skippedSessions++;
@@ -649,7 +648,6 @@ export async function runBenchmark(
       }
 
       const agentWorkDir = workDir;
-      const isMcpCondition = condition === "with-context-mcp";
       const session = await withRetry(
         () => runAgent({
           workspaceDir: agentWorkDir,
@@ -663,8 +661,6 @@ export async function runBenchmark(
           evaluation: placeholderEval,
           pricing: config.pricing,
           setupDurationMs,
-          extraToolDefinitions: isMcpCondition ? MCP_TOOL_DEFINITIONS : undefined,
-          extraToolExecutors: isMcpCondition ? MCP_TOOL_EXECUTORS : undefined,
         }),
         label,
         config.verbose,

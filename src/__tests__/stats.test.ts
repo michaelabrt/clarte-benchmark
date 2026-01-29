@@ -265,7 +265,7 @@ function makeSession(overrides: Partial<SessionMetrics> = {}): SessionMetrics {
     turns: 5,
     turnDetails: [],
     toolCallCount: 10,
-    toolCallsByType: { read: 3, write: 1, edit: 1, glob: 2, grep: 2, bash: 1, clarte_blast_radius: 0, clarte_test_map: 0, clarte_hidden_couplings: 0, clarte_check_change: 0 },
+    toolCallsByType: { read: 3, write: 1, edit: 1, glob: 2, grep: 2, bash: 1 },
     explorationCalls: 8,
     editingCalls: 2,
     executionCalls: 0,
