@@ -1,9 +1,12 @@
 import { mkdtemp, rm, readFile, writeFile, cp } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { exec } from "node:child_process";
+import { promisify } from "node:util";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import type { RepoDefinition } from "../types.js";
+
+const execAsync = promisify(exec);
 
 const BENCHMARK_ROOT = resolve(import.meta.dirname, "../..");
 
@@ -27,17 +30,15 @@ export async function prepareWorkspace(repo: RepoDefinition): Promise<string> {
     const src = resolve(BENCHMARK_ROOT, repo.fixturePath);
     await cp(src, workDir, { recursive: true });
   } else if (repo.gitUrl) {
-    execSync(`git clone --depth=50 ${repo.gitUrl} .`, {
+    await execAsync(`git clone --depth=50 ${repo.gitUrl} .`, {
       cwd: workDir,
       timeout: 60_000,
-      stdio: "pipe",
     });
 
     if (repo.pinnedCommit) {
-      execSync(`git checkout ${repo.pinnedCommit}`, {
+      await execAsync(`git checkout ${repo.pinnedCommit}`, {
         cwd: workDir,
         timeout: 10_000,
-        stdio: "pipe",
       });
     }
   }
@@ -49,10 +50,9 @@ export async function runSetupCommand(
   workDir: string,
   command: string,
 ): Promise<void> {
-  execSync(command, {
+  await execAsync(command, {
     cwd: workDir,
     timeout: 120_000,
-    stdio: "pipe",
   });
 }
 
@@ -91,10 +91,9 @@ async function ensureClarteConfig(workDir: string): Promise<void> {
 
 export async function generateClarteContext(workDir: string): Promise<string> {
   await ensureClarteConfig(workDir);
-  execSync("clarte --force", {
+  await execAsync("clarte --force", {
     cwd: workDir,
     timeout: 120_000,
-    stdio: "pipe",
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
@@ -229,16 +228,14 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
 
   // Initialize a git repo and commit if not already a git repo
   try {
-    execSync("git rev-parse --is-inside-work-tree", {
+    await execAsync("git rev-parse --is-inside-work-tree", {
       cwd: workDir,
       timeout: 5_000,
-      stdio: "pipe",
     });
   } catch {
-    execSync("git init && git add -A && git commit -m 'initial'", {
+    await execAsync("git init && git add -A && git commit -m 'initial'", {
       cwd: workDir,
       timeout: 30_000,
-      stdio: "pipe",
     });
   }
 
@@ -248,12 +245,10 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
   await writeFile(readmePath, readmeContent);
 
   // Run clarte --diff
-  const output = execSync("clarte --diff --force", {
+  const { stdout: output } = await execAsync("clarte --diff --force", {
     cwd: workDir,
     timeout: 120_000,
-    encoding: "utf-8",
     env: { ...process.env, CLARTE_THEME: "dark" },
-    stdio: ["pipe", "pipe", "pipe"],
   });
 
   // Read the generated context (--diff appends diff context to the normal output)
@@ -279,15 +274,14 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
  */
 export async function generateClarteBriefContext(workDir: string): Promise<string> {
   await ensureClarteConfig(workDir);
-  const output = execSync("clarte brief --force", {
+  const { stdout } = await execAsync("clarte brief --force", {
     cwd: workDir,
     timeout: 120_000,
-    stdio: "pipe",
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
   await removeClarteArtifacts(workDir);
-  return output.toString("utf-8");
+  return stdout;
 }
 
 /**
@@ -299,10 +293,9 @@ export async function generateClarteAblationContext(
   excludeSection: string,
 ): Promise<string> {
   await ensureClarteConfig(workDir);
-  execSync(`clarte --force --exclude=${excludeSection}`, {
+  await execAsync(`clarte --force --exclude=${excludeSection}`, {
     cwd: workDir,
     timeout: 120_000,
-    stdio: "pipe",
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
@@ -322,10 +315,9 @@ export async function generateClarteDirectiveAblation(
   pattern: RegExp,
 ): Promise<string> {
   await ensureClarteConfig(workDir);
-  execSync("clarte --force", {
+  await execAsync("clarte --force", {
     cwd: workDir,
     timeout: 120_000,
-    stdio: "pipe",
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 
@@ -343,10 +335,9 @@ export async function generateClarteDirectiveAblation(
  */
 export async function generateClarteContextWithDocs(workDir: string): Promise<string> {
   await ensureClarteConfig(workDir);
-  execSync("clarte --force", {
+  await execAsync("clarte --force", {
     cwd: workDir,
     timeout: 120_000,
-    stdio: "pipe",
     env: { ...process.env, CLARTE_THEME: "dark" },
   });
 

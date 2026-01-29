@@ -1,6 +1,9 @@
-import { execSync } from "node:child_process";
+import { exec } from "node:child_process";
+import { promisify } from "node:util";
 import { resolve } from "node:path";
 import type { ToolExecutionResult, ToolCategory } from "../types.js";
+
+const execAsync = promisify(exec);
 
 const TIMEOUT_MS = 30_000;
 const MAX_OUTPUT = 50_000;
@@ -113,18 +116,17 @@ export async function executeTool(
 
   try {
     const absWorkspace = resolve(workspaceDir);
-    const result = execSync(command, {
+    const { stdout } = await execAsync(command, {
       cwd: absWorkspace,
       timeout: TIMEOUT_MS,
       maxBuffer: 1024 * 1024 * 10,
       encoding: "utf-8",
-      stdio: ["pipe", "pipe", "pipe"],
     });
 
     const output =
-      result.length > MAX_OUTPUT
-        ? result.slice(0, MAX_OUTPUT) + "\n\n(output truncated)"
-        : result;
+      stdout.length > MAX_OUTPUT
+        ? stdout.slice(0, MAX_OUTPUT) + "\n\n(output truncated)"
+        : stdout;
 
     return {
       output: output || "(no output)",
