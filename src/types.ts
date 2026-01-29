@@ -20,7 +20,15 @@ export interface TokenUsage {
 
 // ── Tools ──
 
-export type ToolName = "read" | "write" | "edit" | "glob" | "grep" | "bash";
+export type BaseToolName = "read" | "write" | "edit" | "glob" | "grep" | "bash";
+
+export type McpToolName =
+  | "clarte_blast_radius"
+  | "clarte_test_map"
+  | "clarte_hidden_couplings"
+  | "clarte_check_change";
+
+export type ToolName = BaseToolName | McpToolName;
 
 export type ToolCategory = "exploration" | "editing" | "execution";
 
@@ -48,6 +56,7 @@ export type ToolExecutor = (
 
 export type Condition =
   | "with-context"
+  | "with-context-mcp"
   | "without-context"
   | "placebo-random"
   | "placebo-minimal"

@@ -23,6 +23,7 @@ import {
   prepareWorkspace,
   runSetupCommand,
   generateClarteContext,
+  generateClarteContextWithGraph,
   generatePlaceboRandom,
   generatePlaceboMinimal,
   generateStaleContext,
@@ -35,6 +36,7 @@ import {
   removeClarteArtifacts,
 } from "./repos/index.js";
 import { runAgent } from "./agent.js";
+import { MCP_TOOL_DEFINITIONS, MCP_TOOL_EXECUTORS } from "./tools/index.js";
 import { runEvaluators } from "./evaluators/index.js";
 import { estimateDryRunCost } from "./cost.js";
 import {
@@ -542,7 +544,21 @@ export async function runBenchmark(
 
       // Generate context based on condition
       let contextContent: string | null = null;
-      if (condition === "with-context") {
+      let keepGraphJson = false;
+      if (condition === "with-context-mcp") {
+        if (config.verbose) {
+          console.log(pc.dim("  Generating clarte context (MCP: keeping graph.json)..."));
+        }
+        try {
+          contextContent = await generateClarteContextWithGraph(workDir);
+          keepGraphJson = true;
+        } catch (err) {
+          console.log(pc.red(`  SKIP: clarte generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) skippedSessions++;
+          console.log();
+          continue;
+        }
+      } else if (condition === "with-context") {
         if (config.verbose) {
           console.log(pc.dim("  Generating clarte context..."));
         }
@@ -618,7 +634,10 @@ export async function runBenchmark(
 
       // Remove any Clarté artifacts so the agent cannot read them directly
       // (context is injected via system prompt, not filesystem)
-      await removeClarteArtifacts(workDir);
+      // For MCP condition, graph.json was already preserved by generateClarteContextWithGraph
+      if (!keepGraphJson) {
+        await removeClarteArtifacts(workDir);
+      }
 
       const setupDurationMs = performance.now() - setupStart;
 
@@ -630,6 +649,7 @@ export async function runBenchmark(
       }
 
       const agentWorkDir = workDir;
+      const isMcpCondition = condition === "with-context-mcp";
       const session = await withRetry(
         () => runAgent({
           workspaceDir: agentWorkDir,
@@ -643,6 +663,8 @@ export async function runBenchmark(
           evaluation: placeholderEval,
           pricing: config.pricing,
           setupDurationMs,
+          extraToolDefinitions: isMcpCondition ? MCP_TOOL_DEFINITIONS : undefined,
+          extraToolExecutors: isMcpCondition ? MCP_TOOL_EXECUTORS : undefined,
         }),
         label,
         config.verbose,

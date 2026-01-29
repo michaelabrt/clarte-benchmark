@@ -97,6 +97,10 @@ export function createMetricsCollector(): MetricsCollector {
         glob: 0,
         grep: 0,
         bash: 0,
+        clarte_blast_radius: 0,
+        clarte_test_map: 0,
+        clarte_hidden_couplings: 0,
+        clarte_check_change: 0,
       };
 
       let toolCallCount = 0;

@@ -102,6 +102,27 @@ export async function removeClarteArtifacts(workDir: string): Promise<void> {
 }
 
 /**
+ * Generate clarte context for MCP condition: returns CLAUDE.md content
+ * and keeps .clarte/graph.json in the workspace for MCP tool queries.
+ * Only CLAUDE.md is removed (to prevent direct filesystem access).
+ */
+export async function generateClarteContextWithGraph(workDir: string): Promise<string> {
+  await ensureClarteConfig(workDir);
+  execSync("clarte --force", {
+    cwd: workDir,
+    timeout: 120_000,
+    stdio: "pipe",
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const claudeMdPath = join(workDir, "CLAUDE.md");
+  const content = await readFile(claudeMdPath, "utf-8");
+  // Remove CLAUDE.md but keep .clarte/ (graph.json needed by MCP tools)
+  await rm(claudeMdPath, { force: true });
+  return content;
+}
+
+/**
  * Generate a placebo CLAUDE.md describing a completely unrelated project.
  * This tests whether agents blindly follow irrelevant context.
  */
@@ -294,6 +315,30 @@ export async function generateClarteAblationContext(
 
   const claudeMdPath = join(workDir, "CLAUDE.md");
   const content = await readFile(claudeMdPath, "utf-8");
+  await removeClarteArtifacts(workDir);
+  return content;
+}
+
+/**
+ * Generate context with specific directive lines stripped (post-process ablation).
+ * Unlike section-level ablation (--exclude), this surgically removes individual
+ * directive lines matching a regex pattern while keeping the rest of the section intact.
+ */
+export async function generateClarteDirectiveAblation(
+  workDir: string,
+  pattern: RegExp,
+): Promise<string> {
+  await ensureClarteConfig(workDir);
+  execSync("clarte --force", {
+    cwd: workDir,
+    timeout: 120_000,
+    stdio: "pipe",
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const claudeMdPath = join(workDir, "CLAUDE.md");
+  let content = await readFile(claudeMdPath, "utf-8");
+  content = content.replace(pattern, "");
   await removeClarteArtifacts(workDir);
   return content;
 }
