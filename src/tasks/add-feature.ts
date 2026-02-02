@@ -19,15 +19,14 @@ Requirements:
 - Write tests for the new functionality
 - All existing tests must still pass`,
     evaluators: [
+      // Structural: agent modified the users resource file
       {
-        type: "content-match",
+        type: "diff-check",
         params: {
-          path: "src/resources/users.ts",
-          pattern: "listUsers|cursor|pagination",
-          shouldMatch: true,
-          description: "Users resource has pagination method",
+          expectedModified: ["src/resources/users.ts"],
+          description: "Users resource was modified for pagination",
         },
-        description: "Users resource has pagination method",
+        description: "Users resource was modified for pagination",
       },
       {
         type: "test-pass",
@@ -54,15 +53,14 @@ Requirements:
     promptStyle: "opaque",
     prompt: `The users resource needs pagination support. Add it with cursor-based pagination, write tests, and make sure everything still works.`,
     evaluators: [
+      // Structural: agent modified the users resource file
       {
-        type: "content-match",
+        type: "diff-check",
         params: {
-          path: "src/resources/users.ts",
-          pattern: "listUsers|cursor|pagination",
-          shouldMatch: true,
-          description: "Users resource has pagination method",
+          expectedModified: ["src/resources/users.ts"],
+          description: "Users resource was modified for pagination",
         },
-        description: "Users resource has pagination method",
+        description: "Users resource was modified for pagination",
       },
       {
         type: "test-pass",

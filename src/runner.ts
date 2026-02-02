@@ -49,6 +49,27 @@ import {
 import { computeFixtureChecksum } from "./checksum.js";
 import type { StatisticalTest } from "./types.js";
 
+/**
+ * Initialize a git repo in the workspace so diff-check evaluators can detect
+ * which files the agent modified. Called after setup + context generation so
+ * the baseline commit captures the pre-agent state.
+ */
+async function initBaselineGit(workDir: string): Promise<void> {
+  await writeFile(join(workDir, ".gitignore"), "node_modules/\ndist/\n.clarte/\n");
+  execSync('git init && git add -A && git commit -m "baseline"', {
+    cwd: workDir,
+    timeout: 30_000,
+    stdio: "pipe",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "bench",
+      GIT_AUTHOR_EMAIL: "bench@test",
+      GIT_COMMITTER_NAME: "bench",
+      GIT_COMMITTER_EMAIL: "bench@test",
+    },
+  });
+}
+
 // ── Directive-level ablation (post-process: strip specific lines from full context) ──
 
 const DIRECTIVE_ABLATION_MAP: Partial<Record<Condition, RegExp>> = {
@@ -285,7 +306,7 @@ function checkEarlyStop(
 
 // ── Signal Handling ──
 
-let currentWorkDir: string | null = null;
+const activeWorkDirs = new Set<string>();
 let signalHandlersRegistered = false;
 
 function registerSignalHandlers(
@@ -313,18 +334,280 @@ function registerSignalHandlers(
     } catch {
       // Best-effort save
     }
-    try {
-      if (currentWorkDir) {
-        await cleanupWorkspace(currentWorkDir);
+    for (const dir of activeWorkDirs) {
+      try {
+        await cleanupWorkspace(dir);
+      } catch {
+        // Best-effort cleanup
       }
-    } catch {
-      // Best-effort cleanup
     }
     process.exit(1);
   };
 
   process.on("SIGINT", () => void handler("SIGINT"));
   process.on("SIGTERM", () => void handler("SIGTERM"));
+}
+
+// ── Condition Worker ──
+
+interface RunUnit {
+  taskIdx: number;
+  condIdx: number;
+  rep: number;
+  isWarmup: boolean;
+}
+
+interface ConditionWorkerCallbacks {
+  onSession: (session: SessionMetrics) => void;
+  onSkip: () => void;
+  shouldStop: () => boolean;
+}
+
+/**
+ * Run all sessions for a single condition sequentially.
+ * Used both in sequential mode (called once per unit) and parallel mode (called once per condition).
+ */
+async function runConditionWorker(
+  units: RunUnit[],
+  tasks: typeof ALL_TASKS,
+  conditions: Condition[],
+  config: BenchmarkConfig,
+  callbacks: ConditionWorkerCallbacks,
+  conditionLabel?: string,
+): Promise<{ completed: number; durations: number[] }> {
+  let completed = 0;
+  const durations: number[] = [];
+  const prefix = conditionLabel ? `[${conditionLabel}] ` : "";
+
+  for (const unit of units) {
+    if (callbacks.shouldStop()) break;
+
+    const task = tasks[unit.taskIdx]!;
+    const condition = conditions[unit.condIdx]!;
+    const repo = REPOS.find((r) => r.id === task.repoId);
+
+    if (!repo) {
+      console.log(pc.red(`  ${prefix}Repo not found: ${task.repoId}, skipping ${task.id}`));
+      continue;
+    }
+
+    const repLabel = unit.isWarmup
+      ? `warmup ${unit.rep}`
+      : `rep ${unit.rep - config.warmupReps}/${config.repetitions}`;
+    const label = `${task.id} [${condition}] ${repLabel}`;
+    completed++;
+
+    // ETA calculation
+    let etaStr = "";
+    if (durations.length > 0) {
+      const avgMs = durations.reduce((a, b) => a + b, 0) / durations.length;
+      const remaining = units.length - completed;
+      const etaMs = avgMs * remaining;
+      const etaMins = Math.ceil(etaMs / 60_000);
+      etaStr = etaMins > 0 ? ` ETA: ~${etaMins}m` : "";
+    }
+
+    if (unit.isWarmup) {
+      console.log(pc.dim(`${prefix}[${completed}/${units.length}] ▸ ${label} (discarded)${etaStr}`));
+    } else {
+      console.log(pc.cyan(`${prefix}[${completed}/${units.length}] ▸ ${label}${etaStr}`));
+    }
+
+    let workDir: string | null = null;
+    const runStart = performance.now();
+    try {
+      const setupStart = performance.now();
+
+      // Prepare fresh workspace
+      workDir = await prepareWorkspace(repo);
+      activeWorkDirs.add(workDir);
+
+      // Run setup command if specified
+      if (repo.setupCommand) {
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Setup: ${repo.setupCommand}`));
+        }
+        await runSetupCommand(workDir, repo.setupCommand);
+      }
+
+      // Generate context based on condition
+      let contextContent: string | null = null;
+      let keepGraphJson = false;
+      if (condition === "with-context") {
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context...`));
+        }
+        try {
+          contextContent = await generateClarteContext(workDir);
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (condition === "with-per-file-docs") {
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (per-file docs: keeping .clarte/docs/)...`));
+        }
+        try {
+          contextContent = await generateClarteContextWithDocs(workDir);
+          keepGraphJson = true;
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (condition === "placebo-random") {
+        contextContent = generatePlaceboRandom();
+      } else if (condition === "placebo-minimal") {
+        contextContent = generatePlaceboMinimal(repo.language, "vitest");
+      } else if (condition === "stale-context") {
+        contextContent = generateStaleContext(repo.language);
+      } else if (condition === "misleading-context") {
+        contextContent = generateMisleadingContext(repo.language);
+      } else if (condition === "with-diff-context") {
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte diff context...`));
+        }
+        try {
+          contextContent = await generateClarteDiffContext(workDir);
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte --diff failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (condition === "with-brief-context") {
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte brief context...`));
+        }
+        try {
+          contextContent = await generateClarteBriefContext(workDir);
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte brief failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (DIRECTIVE_ABLATION_MAP[condition]) {
+        const pattern = DIRECTIVE_ABLATION_MAP[condition]!;
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte directive ablation context...`));
+        }
+        try {
+          contextContent = await generateClarteDirectiveAblation(workDir, pattern);
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte directive ablation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else {
+        const ablationSection = ABLATION_MAP[condition];
+        if (ablationSection) {
+          if (config.verbose) {
+            console.log(pc.dim(`  ${prefix}Generating clarte ablation context (-${ablationSection})...`));
+          }
+          try {
+            contextContent = await generateClarteAblationContext(workDir, ablationSection);
+          } catch (err) {
+            console.log(pc.red(`  ${prefix}SKIP: clarte ablation failed: ${(err as Error).message}`));
+            if (!unit.isWarmup) callbacks.onSkip();
+            console.log();
+            continue;
+          }
+        }
+      }
+
+      // Remove any Clarte artifacts so the agent cannot read them directly
+      if (!keepGraphJson) {
+        await removeClarteArtifacts(workDir);
+      }
+
+      // Initialize git baseline for diff-check evaluators
+      await initBaselineGit(workDir);
+
+      const setupDurationMs = performance.now() - setupStart;
+
+      // Run agent
+      const placeholderEval = { passed: false, score: 0, criteria: [] };
+
+      if (config.verbose) {
+        console.log(pc.dim(`  ${prefix}Running agent...`));
+      }
+
+      const agentWorkDir = workDir;
+      const session = await withRetry(
+        () =>
+          runAgent({
+            workspaceDir: agentWorkDir,
+            taskPrompt: task.prompt,
+            contextContent,
+            config,
+            taskId: task.id,
+            repoId: task.repoId,
+            condition,
+            repetition: unit.isWarmup ? 0 : unit.rep - config.warmupReps,
+            evaluation: placeholderEval,
+            pricing: config.pricing,
+            setupDurationMs,
+          }),
+        label,
+        config.verbose,
+      );
+
+      // Evaluate results
+      if (config.verbose) {
+        console.log(pc.dim(`  ${prefix}Evaluating...`));
+      }
+      const evaluation = await runEvaluators(workDir, task.evaluators);
+      session.evaluation = evaluation;
+
+      const status = evaluation.passed ? pc.green("PASS") : pc.red("FAIL");
+      console.log(
+        `  ${prefix}${status} | ${session.turns} turns | ${session.totalTokens.inputTokens + session.totalTokens.outputTokens} tokens | $${session.totalCostUsd.toFixed(4)}`,
+      );
+
+      if (config.verbose) {
+        for (const c of evaluation.criteria) {
+          const icon = c.passed ? pc.green("\u2713") : pc.red("\u2717");
+          console.log(`    ${prefix}${icon} ${c.name}`);
+        }
+      }
+      console.log();
+
+      // Only record non-warmup sessions
+      if (!unit.isWarmup) {
+        callbacks.onSession(session);
+      }
+    } catch (err) {
+      console.log(pc.red(`  ${prefix}Error: ${(err as Error).message}`));
+      if (!unit.isWarmup) callbacks.onSkip();
+      console.log();
+    } finally {
+      durations.push(performance.now() - runStart);
+      if (workDir) {
+        await cleanupWorkspace(workDir);
+        activeWorkDirs.delete(workDir);
+      }
+    }
+
+    // Cache cooldown (only in sequential mode; parallel workers don't need it)
+    if (!conditionLabel && config.cacheCooldownMs > 0) {
+      // In sequential mode, check if next unit switches condition for same task
+      const unitIdx = units.indexOf(unit);
+      const next = units[unitIdx + 1];
+      if (next && next.taskIdx === unit.taskIdx && next.condIdx !== unit.condIdx) {
+        if (config.verbose) {
+          console.log(pc.dim(`  Cache cooldown: ${config.cacheCooldownMs}ms`));
+        }
+        await new Promise((r) => setTimeout(r, config.cacheCooldownMs));
+      }
+    }
+  }
+
+  return { completed, durations };
 }
 
 // ── Benchmark Runner ──
@@ -440,13 +723,6 @@ export async function runBenchmark(
   }
 
   // Build run schedule: interleave conditions per task for fairness
-  interface RunUnit {
-    taskIdx: number;
-    condIdx: number;
-    rep: number;
-    isWarmup: boolean;
-  }
-
   const schedule: RunUnit[] = [];
   for (let ti = 0; ti < tasks.length; ti++) {
     for (let rep = 1; rep <= totalReps; rep++) {
@@ -462,284 +738,73 @@ export async function runBenchmark(
     }
   }
 
-  // Skip already-completed runs if resuming
-  let scheduleStart = 0;
-  if (resume && sessions.length > 0) {
-    // Simple: skip the number of completed non-warmup sessions
-    // plus warmup sessions that were run
-    scheduleStart = 0;
-    for (let i = 0; i < schedule.length && scheduleStart < schedule.length; i++) {
-      const unit = schedule[i]!;
-      if (unit.isWarmup) {
-        scheduleStart++;
-        continue;
-      }
+  // Filter already-completed runs if resuming (match by taskId, condition, repetition)
+  const completedSet = new Set(
+    sessions.map((s) => `${s.taskId}::${s.condition}::${s.repetition}`),
+  );
+
+  function filterResumed(units: RunUnit[]): RunUnit[] {
+    if (!resume || completedSet.size === 0) return units;
+    return units.filter((unit) => {
+      if (unit.isWarmup) return false; // skip warmups on resume
       const task = tasks[unit.taskIdx]!;
       const condition = conditions[unit.condIdx]!;
-      const found = sessions.some(
-        (s) =>
-          s.taskId === task.id &&
-          s.condition === condition &&
-          s.repetition === unit.rep - config.warmupReps,
-      );
-      if (found) scheduleStart++;
-      else break;
-    }
+      const rep = unit.rep - config.warmupReps;
+      return !completedSet.has(`${task.id}::${condition}::${rep}`);
+    });
   }
 
-  const totalScheduled = schedule.length - scheduleStart;
-  let completed = 0;
   let earlyStopTriggered = false;
-  const sessionDurations: number[] = [];
 
-  for (let si = scheduleStart; si < schedule.length; si++) {
-    const unit = schedule[si]!;
-    const task = tasks[unit.taskIdx]!;
-    const condition = conditions[unit.condIdx]!;
-    const repo = REPOS.find((r) => r.id === task.repoId);
+  // Shared callbacks for worker coordination
+  const callbacks: ConditionWorkerCallbacks = {
+    onSession: (session) => {
+      sessions.push(session);
 
-    if (!repo) {
-      console.log(pc.red(`  Repo not found: ${task.repoId}, skipping ${task.id}`));
-      continue;
-    }
-
-    const repLabel = unit.isWarmup ? `warmup ${unit.rep}` : `rep ${unit.rep - config.warmupReps}/${config.repetitions}`;
-    const label = `${task.id} [${condition}] ${repLabel}`;
-    completed++;
-    const progress = `[${completed}/${totalScheduled}]`;
-
-    // ETA calculation
-    let etaStr = "";
-    if (sessionDurations.length > 0) {
-      const avgMs = sessionDurations.reduce((a, b) => a + b, 0) / sessionDurations.length;
-      const remaining = totalScheduled - completed;
-      const etaMs = avgMs * remaining;
-      const etaMins = Math.ceil(etaMs / 60_000);
-      etaStr = etaMins > 0 ? ` ETA: ~${etaMins}m` : "";
-    }
-
-    if (unit.isWarmup) {
-      console.log(pc.dim(`${progress} ▸ ${label} (discarded)${etaStr}`));
-    } else {
-      console.log(pc.cyan(`${progress} ▸ ${label}${etaStr}`));
-    }
-
-    let workDir: string | null = null;
-    const runStart = performance.now();
-    try {
-      const setupStart = performance.now();
-
-      // Prepare fresh workspace
-      workDir = await prepareWorkspace(repo);
-      currentWorkDir = workDir;
-
-      // Run setup command if specified
-      if (repo.setupCommand) {
-        if (config.verbose) {
-          console.log(pc.dim(`  Setup: ${repo.setupCommand}`));
-        }
-        await runSetupCommand(workDir, repo.setupCommand);
+      // Early stopping check
+      const stopResult = checkEarlyStop(sessions, config);
+      if (stopResult?.stop) {
+        console.log(pc.red(`\n  EARLY STOP: ${stopResult.reason}\n`));
+        earlyStopTriggered = true;
       }
 
-      // Generate context based on condition
-      let contextContent: string | null = null;
-      let keepGraphJson = false;
-      if (condition === "with-context") {
-        if (config.verbose) {
-          console.log(pc.dim("  Generating clarte context..."));
-        }
-        try {
-          contextContent = await generateClarteContext(workDir);
-        } catch (err) {
-          console.log(pc.red(`  SKIP: clarte generation failed: ${(err as Error).message}`));
-          if (!unit.isWarmup) skippedSessions++;
-          console.log();
-          continue;
-        }
-      } else if (condition === "with-per-file-docs") {
-        if (config.verbose) {
-          console.log(pc.dim("  Generating clarte context (per-file docs: keeping .clarte/docs/)..."));
-        }
-        try {
-          contextContent = await generateClarteContextWithDocs(workDir);
-          keepGraphJson = true; // reuse flag to skip removeClarteArtifacts
-        } catch (err) {
-          console.log(pc.red(`  SKIP: clarte generation failed: ${(err as Error).message}`));
-          if (!unit.isWarmup) skippedSessions++;
-          console.log();
-          continue;
-        }
-      } else if (condition === "placebo-random") {
-        contextContent = generatePlaceboRandom();
-      } else if (condition === "placebo-minimal") {
-        contextContent = generatePlaceboMinimal(repo.language, "vitest");
-      } else if (condition === "stale-context") {
-        contextContent = generateStaleContext(repo.language);
-      } else if (condition === "misleading-context") {
-        contextContent = generateMisleadingContext(repo.language);
-      } else if (condition === "with-diff-context") {
-        if (config.verbose) {
-          console.log(pc.dim("  Generating clarte diff context..."));
-        }
-        try {
-          contextContent = await generateClarteDiffContext(workDir);
-        } catch (err) {
-          console.log(pc.red(`  SKIP: clarte --diff failed: ${(err as Error).message}`));
-          if (!unit.isWarmup) skippedSessions++;
-          console.log();
-          continue;
-        }
-      } else if (condition === "with-brief-context") {
-        if (config.verbose) {
-          console.log(pc.dim("  Generating clarte brief context..."));
-        }
-        try {
-          contextContent = await generateClarteBriefContext(workDir);
-        } catch (err) {
-          console.log(pc.red(`  SKIP: clarte brief failed: ${(err as Error).message}`));
-          if (!unit.isWarmup) skippedSessions++;
-          console.log();
-          continue;
-        }
-      } else if (DIRECTIVE_ABLATION_MAP[condition]) {
-        const pattern = DIRECTIVE_ABLATION_MAP[condition]!;
-        if (config.verbose) {
-          console.log(pc.dim(`  Generating clarte directive ablation context...`));
-        }
-        try {
-          contextContent = await generateClarteDirectiveAblation(workDir, pattern);
-        } catch (err) {
-          console.log(pc.red(`  SKIP: clarte directive ablation failed: ${(err as Error).message}`));
-          if (!unit.isWarmup) skippedSessions++;
-          console.log();
-          continue;
-        }
-      } else {
-        const ablationSection = ABLATION_MAP[condition];
-        if (ablationSection) {
-          if (config.verbose) {
-            console.log(pc.dim(`  Generating clarte ablation context (-${ablationSection})...`));
-          }
-          try {
-            contextContent = await generateClarteAblationContext(workDir, ablationSection);
-          } catch (err) {
-            console.log(pc.red(`  SKIP: clarte ablation failed: ${(err as Error).message}`));
-            if (!unit.isWarmup) skippedSessions++;
-            console.log();
-            continue;
-          }
-        }
-      }
+      // Save checkpoint
+      void saveCheckpoint(config.outputDir, {
+        sessions,
+        nextTaskIndex: 0,
+        nextConditionIndex: 0,
+        nextRepetition: 1,
+        savedAt: new Date().toISOString(),
+        configHash: configHash(config),
+      });
+    },
+    onSkip: () => { skippedSessions++; },
+    shouldStop: () => earlyStopTriggered,
+  };
 
-      // Remove any Clarté artifacts so the agent cannot read them directly
-      // (context is injected via system prompt, not filesystem)
-      // For MCP condition, graph.json was already preserved by generateClarteContextWithGraph
-      if (!keepGraphJson) {
-        await removeClarteArtifacts(workDir);
-      }
+  if (config.parallel && conditions.length > 1) {
+    // ── Parallel mode: run each condition as an independent worker ──
+    console.log(pc.bold(`  Running ${conditions.length} conditions in parallel\n`));
 
-      const setupDurationMs = performance.now() - setupStart;
+    const workerPromises = conditions.map((cond, condIdx) => {
+      // Build units for this condition across all tasks and reps
+      const condUnits = schedule.filter((u) => u.condIdx === condIdx);
+      const remaining = filterResumed(condUnits);
+      return runConditionWorker(remaining, tasks, conditions, config, callbacks, cond);
+    });
 
-      // Run agent
-      const placeholderEval = { passed: false, score: 0, criteria: [] };
-
-      if (config.verbose) {
-        console.log(pc.dim("  Running agent..."));
-      }
-
-      const agentWorkDir = workDir;
-      const session = await withRetry(
-        () => runAgent({
-          workspaceDir: agentWorkDir,
-          taskPrompt: task.prompt,
-          contextContent,
-          config,
-          taskId: task.id,
-          repoId: task.repoId,
-          condition,
-          repetition: unit.isWarmup ? 0 : unit.rep - config.warmupReps,
-          evaluation: placeholderEval,
-          pricing: config.pricing,
-          setupDurationMs,
-        }),
-        label,
-        config.verbose,
-      );
-
-      // Evaluate results
-      if (config.verbose) {
-        console.log(pc.dim("  Evaluating..."));
-      }
-      const evaluation = await runEvaluators(workDir, task.evaluators);
-      session.evaluation = evaluation;
-
-      const status = evaluation.passed ? pc.green("PASS") : pc.red("FAIL");
-      console.log(
-        `  ${status} | ${session.turns} turns | ${session.totalTokens.inputTokens + session.totalTokens.outputTokens} tokens | $${session.totalCostUsd.toFixed(4)}`,
-      );
-
-      if (config.verbose) {
-        for (const c of evaluation.criteria) {
-          const icon = c.passed ? pc.green("✓") : pc.red("✗");
-          console.log(`    ${icon} ${c.name}`);
-        }
-      }
-      console.log();
-
-      // Only record non-warmup sessions
-      if (!unit.isWarmup) {
-        sessions.push(session);
-
-        // Early stopping check
-        const stopResult = checkEarlyStop(sessions, config);
-        if (stopResult?.stop) {
-          console.log(pc.red(`\n  EARLY STOP: ${stopResult.reason}\n`));
-          await saveCheckpoint(config.outputDir, {
-            sessions,
-            nextTaskIndex: unit.taskIdx,
-            nextConditionIndex: unit.condIdx,
-            nextRepetition: unit.rep,
-            savedAt: new Date().toISOString(),
-            configHash: configHash(config),
-          });
-          // Break out of the main loop; report generation still runs below
-          earlyStopTriggered = true;
-          break;
-        }
-
-        // Save checkpoint
-        await saveCheckpoint(config.outputDir, {
-          sessions,
-          nextTaskIndex: unit.taskIdx,
-          nextConditionIndex: unit.condIdx,
-          nextRepetition: unit.rep,
-          savedAt: new Date().toISOString(),
-          configHash: configHash(config),
-        });
-      }
-    } catch (err) {
-      console.log(pc.red(`  Error: ${(err as Error).message}`));
-      if (!unit.isWarmup) skippedSessions++;
-      console.log();
-    } finally {
-      sessionDurations.push(performance.now() - runStart);
-      if (workDir) {
-        await cleanupWorkspace(workDir);
-        currentWorkDir = null;
-      }
-    }
-
-    // Cache cooldown: sleep between runs to let API-side caches expire
-    if (config.cacheCooldownMs > 0 && si < schedule.length - 1) {
-      const next = schedule[si + 1];
-      // Only sleep when switching conditions for the same task
-      if (next && next.taskIdx === unit.taskIdx && next.condIdx !== unit.condIdx) {
-        if (config.verbose) {
-          console.log(pc.dim(`  Cache cooldown: ${config.cacheCooldownMs}ms`));
-        }
-        await new Promise((r) => setTimeout(r, config.cacheCooldownMs));
-      }
-    }
+    await Promise.allSettled(workerPromises);
+  } else {
+    // ── Sequential mode: process schedule in interleaved order ──
+    const remaining = filterResumed(schedule);
+    // For sequential, include warmup units that haven't been filtered
+    const withWarmups = resume && completedSet.size > 0
+      ? remaining
+      : schedule;
+    await runConditionWorker(
+      resume && completedSet.size > 0 ? remaining : withWarmups,
+      tasks, conditions, config, callbacks,
+    );
   }
 
   // Clean up checkpoint on successful completion (keep on early stop for resume)
