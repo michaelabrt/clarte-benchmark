@@ -1,4 +1,4 @@
-import { mkdtemp, rm, readFile, writeFile, cp } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, readFile, writeFile, cp } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
@@ -90,8 +90,9 @@ async function ensureClarteConfig(workDir: string): Promise<void> {
 }
 
 export async function generateClarteContext(workDir: string): Promise<string> {
+  await ensureSyntheticGitHistory(workDir);
   await ensureClarteConfig(workDir);
-  await execAsync("clarte --force", {
+  await execAsync("clarte --yes", {
     cwd: workDir,
     timeout: 120_000,
     env: { ...process.env, CLARTE_THEME: "dark" },
@@ -245,7 +246,7 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
   await writeFile(readmePath, readmeContent);
 
   // Run clarte --diff
-  const { stdout: output } = await execAsync("clarte --diff --force", {
+  const { stdout: output } = await execAsync("clarte --diff --yes", {
     cwd: workDir,
     timeout: 120_000,
     env: { ...process.env, CLARTE_THEME: "dark" },
@@ -274,7 +275,7 @@ export async function generateClarteDiffContext(workDir: string): Promise<string
  */
 export async function generateClarteBriefContext(workDir: string): Promise<string> {
   await ensureClarteConfig(workDir);
-  const { stdout } = await execAsync("clarte brief --force", {
+  const { stdout } = await execAsync("clarte brief --yes", {
     cwd: workDir,
     timeout: 120_000,
     env: { ...process.env, CLARTE_THEME: "dark" },
@@ -285,7 +286,7 @@ export async function generateClarteBriefContext(workDir: string): Promise<strin
 }
 
 /**
- * Generate context using `clarte --force --exclude=SECTION` for ablation studies.
+ * Generate context using `clarte --yes --exclude=SECTION` for ablation studies.
  * Produces the default context with one section removed, testing its value by absence.
  */
 export async function generateClarteAblationContext(
@@ -293,7 +294,7 @@ export async function generateClarteAblationContext(
   excludeSection: string,
 ): Promise<string> {
   await ensureClarteConfig(workDir);
-  await execAsync(`clarte --force --exclude=${excludeSection}`, {
+  await execAsync(`clarte --yes --exclude=${excludeSection}`, {
     cwd: workDir,
     timeout: 120_000,
     env: { ...process.env, CLARTE_THEME: "dark" },
@@ -315,7 +316,7 @@ export async function generateClarteDirectiveAblation(
   pattern: RegExp,
 ): Promise<string> {
   await ensureClarteConfig(workDir);
-  await execAsync("clarte --force", {
+  await execAsync("clarte --yes", {
     cwd: workDir,
     timeout: 120_000,
     env: { ...process.env, CLARTE_THEME: "dark" },
@@ -335,7 +336,7 @@ export async function generateClarteDirectiveAblation(
  */
 export async function generateClarteContextWithDocs(workDir: string): Promise<string> {
   await ensureClarteConfig(workDir);
-  await execAsync("clarte --force", {
+  await execAsync("clarte --yes", {
     cwd: workDir,
     timeout: 120_000,
     env: { ...process.env, CLARTE_THEME: "dark" },
@@ -347,6 +348,194 @@ export async function generateClarteContextWithDocs(workDir: string): Promise<st
   await rm(contextPath, { force: true });
   await rm(join(workDir, ".clarte", "graph.json"), { force: true });
   return content;
+}
+
+/**
+ * Ensure the workspace has git history for clarte's git analysis.
+ * Skips if already a git repo (e.g. zod cloned from GitHub).
+ * For fixtures without history, creates synthetic commits with
+ * realistic co-change patterns to populate change coupling data.
+ */
+async function ensureSyntheticGitHistory(workDir: string): Promise<void> {
+  // Skip if already a git repo (real repos like zod)
+  try {
+    await execAsync("git rev-parse --is-inside-work-tree", {
+      cwd: workDir,
+      timeout: 5_000,
+    });
+    return;
+  } catch {
+    // Not a git repo, create synthetic history
+  }
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "bench",
+    GIT_AUTHOR_EMAIL: "bench@test",
+    GIT_COMMITTER_NAME: "bench",
+    GIT_COMMITTER_EMAIL: "bench@test",
+  };
+  const git = (cmd: string) =>
+    execAsync(cmd, { cwd: workDir, timeout: 10_000, env: gitEnv });
+
+  await git("git init");
+  await git("git add -A");
+  await git('git commit -m "initial"');
+
+  // Co-change groups: files that realistically change together.
+  // Each group is committed 4 times to ensure co-change count >= 3
+  // (initial commit doesn't count since all files appear in it).
+  const groups = [
+    { msg: "feat: update user types and service", files: ["src/services/user-service.ts", "src/types/user.ts", "src/__tests__/user-service.test.ts"] },
+    { msg: "feat: update order processing", files: ["src/services/order-service.ts", "src/types/order.ts", "src/services/payment-service.ts"] },
+    { msg: "fix: cart calculations", files: ["src/services/cart-service.ts", "src/types/cart.ts", "src/__tests__/cart-service.test.ts"] },
+    { msg: "feat: product catalog updates", files: ["src/services/product-service.ts", "src/types/product.ts", "src/__tests__/product-service.test.ts"] },
+    { msg: "refactor: common types and validators", files: ["src/types/common.ts", "src/utils/validators.ts", "src/__tests__/validators.test.ts"] },
+    { msg: "feat: review system", files: ["src/services/review-service.ts", "src/types/review.ts", "src/__tests__/review-service.test.ts"] },
+    { msg: "feat: payment and notification flow", files: ["src/services/payment-service.ts", "src/types/payment.ts", "src/services/notification-service.ts"] },
+    { msg: "fix: order tax calculation", files: ["src/services/order-service.ts", "src/__tests__/order-service.test.ts", "src/types/order.ts"] },
+  ];
+
+  // Repeat each group 4 times with slight variation in order
+  for (let round = 0; round < 4; round++) {
+    for (const group of groups) {
+      // Append a comment line to each file to create a real diff
+      for (const file of group.files) {
+        const fullPath = join(workDir, file);
+        try {
+          const content = await readFile(fullPath, "utf-8");
+          await writeFile(fullPath, content + `\n// round ${round}\n`);
+        } catch {
+          continue; // file may not exist
+        }
+      }
+      await git("git add -A");
+      await git(`git commit -m "${group.msg} (r${round})" --allow-empty`);
+    }
+  }
+}
+
+/**
+ * Generate clarte context and keep .clarte/graph.json in the workspace
+ * for MCP tool executors to read. Creates synthetic git history first
+ * so the graph has populated change coupling data. Removes the context
+ * file so the agent cannot read it directly.
+ */
+export async function generateClarteContextKeepGraph(workDir: string): Promise<string> {
+  await ensureSyntheticGitHistory(workDir);
+  await ensureClarteConfig(workDir);
+  await execAsync("clarte --yes", {
+    cwd: workDir,
+    timeout: 120_000,
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const contextPath = resolveContextPath(workDir);
+  const content = await readFile(contextPath, "utf-8");
+  // Remove context files but keep .clarte/graph.json for MCP tool executors
+  await rm(join(workDir, "CLAUDE.md"), { force: true });
+  await rm(contextPath, { force: true });
+  return content;
+}
+
+/**
+ * Generate context with hooks: full context in system prompt + context-map.json on disk.
+ * The read tool wrapper will inject per-file graph data from the context map.
+ */
+export async function generateClarteContextWithHooks(workDir: string): Promise<string> {
+  await ensureSyntheticGitHistory(workDir);
+  await ensureClarteConfig(workDir);
+  await execAsync("clarte --yes", {
+    cwd: workDir,
+    timeout: 120_000,
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const contextPath = resolveContextPath(workDir);
+  const content = await readFile(contextPath, "utf-8");
+
+  // Build context map from graph.json for the read tool wrapper
+  const graphPath = join(workDir, ".clarte", "graph.json");
+  try {
+    const graphJson = await readFile(graphPath, "utf-8");
+    const graph = JSON.parse(graphJson);
+    const map = buildContextMapFromGraph(graph);
+    const hooksDir = join(workDir, ".clarte", "hooks");
+    await mkdir(hooksDir, { recursive: true });
+    await writeFile(join(hooksDir, "context-map.json"), JSON.stringify(map, null, 2));
+  } catch {
+    // No graph available; hooks condition degrades to with-context
+  }
+
+  // Remove context file artifacts but keep .clarte/ for hook data
+  await rm(join(workDir, "CLAUDE.md"), { force: true });
+  await rm(contextPath, { force: true });
+  return content;
+}
+
+/**
+ * Build a context map from a persisted graph. Lightweight inline version
+ * that mirrors src/hooks/context-map.ts from clarte without requiring a build import.
+ */
+function buildContextMapFromGraph(graph: {
+  files: Record<string, {
+    role: string | null;
+    betweenness: number;
+    isChokepoint: boolean;
+    separatesComponents: number;
+    testFiles: string[];
+  }>;
+  edges: Array<{ from: string; to: string }>;
+  changeCoupling: Array<{ fileA: string; fileB: string; confidence: number; coChangeCount: number }>;
+}): Record<string, string> {
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const result: Record<string, string> = {};
+
+  // Build reverse adjacency for transitive test discovery
+  const rev = new Map<string, string[]>();
+  for (const e of graph.edges) {
+    let arr = rev.get(e.to);
+    if (!arr) { arr = []; rev.set(e.to, arr); }
+    arr.push(e.from);
+  }
+
+  for (const [filePath, file] of Object.entries(graph.files)) {
+    const hasBetweenness = file.betweenness > 0.1;
+    const hasChokepoint = file.isChokepoint;
+
+    const coChange = graph.changeCoupling
+      .filter((c) => c.fileA === filePath || c.fileB === filePath)
+      .map((c) => ({ file: c.fileA === filePath ? c.fileB : c.fileA, confidence: c.confidence }))
+      .sort((a, b) => b.confidence - a.confidence)
+      .slice(0, 3);
+    const hasCoChange = coChange.length > 0;
+
+    // Simple transitive test discovery (BFS up to depth 10)
+    const directTests = new Set(file.testFiles);
+    const integrationTests: string[] = [];
+    const visited = new Set<string>([filePath]);
+    const queue: Array<{ f: string; d: number }> = [];
+    for (const imp of rev.get(filePath) ?? []) queue.push({ f: imp, d: 1 });
+    while (queue.length > 0 && integrationTests.length < 5) {
+      const { f, d } = queue.shift()!;
+      if (visited.has(f) || d > 10) continue;
+      visited.add(f);
+      if (/\.(test|spec)\.[jt]sx?$/.test(f) && !directTests.has(f)) integrationTests.push(f);
+      for (const next of rev.get(f) ?? []) if (!visited.has(next)) queue.push({ f: next, d: d + 1 });
+    }
+    const hasIntegrationTests = integrationTests.length > 0;
+
+    if (!hasBetweenness && !hasChokepoint && !hasCoChange && !hasIntegrationTests) continue;
+
+    const lines: string[] = [];
+    lines.push(`role: ${file.role ?? "Leaf"} | betweenness: ${pct(file.betweenness)}`);
+    if (hasChokepoint) lines.push(`chokepoint: separates ${file.separatesComponents} components`);
+    if (hasCoChange) lines.push(`cochange: ${coChange.map((c) => `${c.file} (${pct(c.confidence)})`).join(" | ")}`);
+    if (hasIntegrationTests) lines.push(`tests: ${integrationTests.join(" | ")}`);
+
+    result[filePath] = lines.join("\n");
+  }
+
+  return result;
 }
 
 export async function cleanupWorkspace(workDir: string): Promise<void> {
