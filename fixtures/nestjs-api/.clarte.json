@@ -1,0 +1,16 @@
+{
+  "_version": 2,
+  "ides": [
+    "claude"
+  ],
+  "projectPurpose": "",
+  "keyPatterns": "",
+  "gotchas": "",
+  "generateSnapshot": true,
+  "snapshotPaths": [],
+  "stackCorrections": "",
+  "generatePerPackage": false,
+  "snapshotHash": "c7b688e015e052a8",
+  "snapshotGeneratedAt": 1772558684304,
+  "language": "typescript"
+}

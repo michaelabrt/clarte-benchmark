@@ -41,6 +41,14 @@ export const REPOS: RepoDefinition[] = [
     language: "typescript",
     setupCommand: "npm ci",
   },
+  {
+    id: "nestjs-api",
+    gitUrl: null,
+    pinnedCommit: null,
+    fixturePath: "fixtures/nestjs-api",
+    language: "typescript",
+    setupCommand: "npm ci",
+  },
 ];
 
 export function getRepo(id: string): RepoDefinition | undefined {
