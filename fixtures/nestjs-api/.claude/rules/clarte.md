@@ -36,8 +36,8 @@
 
 These are the most interconnected files. Read these first for architectural understanding.
 
-| File | Imported By | I |
-|------|-------------|---|
+| File | Imported By | Stability |
+|------|-------------|-----------|
 | `src/__tests__/users.service.test.ts` (Orchestrator) | 0 files | stable |
 | `src/users/users.repository.ts` (Foundation) | 3 files | stable |
 | `src/users/users.service.ts` (Bridge) | 3 files | stable |
@@ -214,10 +214,11 @@ export function generateId(): string
 
 ## Test Coverage Map
 
+- **Must**: When modifying `src/shared/types.ts`, run its tests: `src/__tests__/users.service.test.ts` (integration)
 - **Must**: When modifying `src/users/users.repository.ts`, run its tests: `src/__tests__/users.service.test.ts` (integration)
 - **Must**: When modifying `src/users/users.service.ts`, run its tests: `src/__tests__/users.service.test.ts` (integration)
-- **Must**: When modifying `src/shared/types.ts`, run its tests: `src/__tests__/users.service.test.ts` (integration)
-- **Prefer**: Add tests for uncovered files: `src/auth/auth.guard.ts`, `src/app.service.ts`, `src/auth/auth.module.ts`, `src/users/users.controller.ts`, `src/users/users.module.ts`
+- **Must**: When modifying `src/auth/auth.service.ts`, run its tests: `src/__tests__/auth.service.test.ts` (unit)
+- **Prefer**: Add tests for uncovered files: `src/auth/auth.guard.ts`, `src/app.service.ts`, `src/auth/auth.module.ts`, `src/shared/utils.ts`, `src/users/users.controller.ts`, `src/users/users.module.ts`
 - **Prefer**: Follow existing test patterns in `src/__tests__/users.service.test.ts` (most comprehensive test file)
 - **Style**: Test convention: co-located .test files (`*.test.{ts,tsx,js,jsx}`)
 
@@ -256,4 +257,4 @@ npm run test
 
 After significant changes, use `/check` to verify no architectural regressions.
 
-<!-- clarte: generated 2026-03-03T17:24:44Z. Run npx clarte to regenerate. -->
+<!-- clarte: generated 2026-03-03T18:00:18Z. Run npx clarte to regenerate. -->
