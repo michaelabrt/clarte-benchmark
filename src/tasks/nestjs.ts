@@ -11,9 +11,9 @@ export const NESTJS_TASKS: TaskDefinition[] = [
     category: "bug-fix",
     difficulty: "medium",
     promptStyle: "detailed",
-    prompt: `Authentication is broken. Tokens that should be valid are being rejected by the auth service.
+    prompt: `Authentication is broken. Tokens that should be valid are being rejected by the auth service's token validation logic.
 
-The bug is in the \`validateUser\` method of the auth service. Fix it so that valid Bearer tokens are accepted and the existing tests pass.`,
+The issue is in how the auth service checks Bearer tokens. Fix it so that all existing tests pass.`,
     evaluators: [
       {
         type: "content-match",
