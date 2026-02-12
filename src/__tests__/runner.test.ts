@@ -22,6 +22,7 @@ function makeConfig(overrides: Partial<BenchmarkConfig> = {}): BenchmarkConfig {
     verbose: false,
     outputDir: "results",
     earlyStopMinPairs: 4,
+    parallel: false,
     ...overrides,
   };
 }
@@ -40,7 +41,7 @@ function makeSession(overrides: Partial<SessionMetrics> = {}): SessionMetrics {
     turns: 5,
     turnDetails: [],
     toolCallCount: 10,
-    toolCallsByType: { read: 3, write: 1, edit: 1, glob: 2, grep: 2, bash: 1 },
+    toolCallsByType: { read: 3, write: 1, edit: 1, glob: 2, grep: 2, bash: 1, clarte_inspect: 0, clarte_impact: 0, skill: 0 },
     explorationCalls: 8,
     editingCalls: 2,
     executionCalls: 0,

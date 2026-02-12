@@ -97,6 +97,9 @@ export function createMetricsCollector(): MetricsCollector {
         glob: 0,
         grep: 0,
         bash: 0,
+        clarte_inspect: 0,
+        clarte_impact: 0,
+        skill: 0,
       };
 
       let toolCallCount = 0;

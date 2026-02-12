@@ -20,7 +20,8 @@ export interface TokenUsage {
 
 // ── Tools ──
 
-export type ToolName = "read" | "write" | "edit" | "glob" | "grep" | "bash";
+export type BaseToolName = "read" | "write" | "edit" | "glob" | "grep" | "bash";
+export type ToolName = BaseToolName | "clarte_inspect" | "clarte_impact" | "skill";
 
 export type ToolCategory = "exploration" | "editing" | "execution";
 
@@ -72,7 +73,18 @@ export type Condition =
   | "ablation-layer-consistency"
   | "ablation-structure"
   | "ablation-low-value-combined"
-  | "with-per-file-docs";
+  | "with-per-file-docs"
+  | "mcp-both"
+  | "mcp-inspect-only"
+  | "mcp-impact-only"
+  | "with-hooks"
+  | "delivery-scoped"
+  | "delivery-hooks"
+  | "delivery-skills"
+  | "delivery-scoped-hooks"
+  | "delivery-hooks-skills"
+  | "delivery-scoped-skills"
+  | "delivery-all";
 
 // ── Metrics ──
 
@@ -143,6 +155,7 @@ export interface EvaluationResult {
 export type EvaluatorType =
   | "file-exists"
   | "content-match"
+  | "glob-content-match"
   | "test-pass"
   | "test-count"
   | "function-behavior"
@@ -243,6 +256,8 @@ export interface BenchmarkConfig {
   maxCostUsd?: number;
   /** Minimum completed paired comparisons before futility/ceiling checks trigger (default: 4) */
   earlyStopMinPairs: number;
+  /** Run conditions in parallel (each condition runs all its sessions sequentially) */
+  parallel: boolean;
 }
 
 // ── System Metadata ──

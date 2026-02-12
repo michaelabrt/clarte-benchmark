@@ -1,8 +1,9 @@
-import { readFile, writeFile, rm, rename } from "node:fs/promises";
+import { readFile, writeFile, rm, rename, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import { execSync } from "node:child_process";
+import type Anthropic from "@anthropic-ai/sdk";
 import pc from "picocolors";
 import type {
   BenchmarkConfig,
@@ -23,6 +24,7 @@ import {
   prepareWorkspace,
   runSetupCommand,
   generateClarteContext,
+  generateClarteContextWithDelivery,
   generatePlaceboRandom,
   generatePlaceboMinimal,
   generateStaleContext,
@@ -32,10 +34,18 @@ import {
   generateClarteAblationContext,
   generateClarteDirectiveAblation,
   generateClarteContextWithDocs,
+  generateClarteContextKeepGraph,
+  generateClarteContextWithHooks,
   cleanupWorkspace,
   removeClarteArtifacts,
 } from "./repos/index.js";
 import { runAgent } from "./agent.js";
+import type { ToolExecutor } from "./types.js";
+import { MCP_TOOL_DEFINITIONS, executeInspect, executeImpact } from "./tools/clarte-mcp.js";
+import { createHooksReadExecutor } from "./tools/hooks-read.js";
+import { createDeliveryReadExecutor } from "./tools/delivery-read.js";
+import { SKILL_TOOL_DEFINITION, createSkillExecutor, loadSkillDescriptions } from "./tools/skill-tool.js";
+import type { DeliveryConfig } from "./repos/index.js";
 import { runEvaluators } from "./evaluators/index.js";
 import { estimateDryRunCost } from "./cost.js";
 import {
@@ -97,6 +107,18 @@ const ABLATION_MAP: Partial<Record<Condition, string>> = {
   "ablation-low-value-combined": "dead-files,chokepoints,tight-coupling,hidden-coupling,layer-consistency",
 };
 
+// ── Delivery experiment mapping (progressive disclosure conditions) ──
+
+const DELIVERY_MAP: Partial<Record<Condition, DeliveryConfig>> = {
+  "delivery-scoped": { scopedRules: true },
+  "delivery-hooks": { enrichedHooks: true },
+  "delivery-skills": { onDemandSkills: true },
+  "delivery-scoped-hooks": { scopedRules: true, enrichedHooks: true },
+  "delivery-hooks-skills": { enrichedHooks: true, onDemandSkills: true },
+  "delivery-scoped-skills": { scopedRules: true, onDemandSkills: true },
+  "delivery-all": { scopedRules: true, enrichedHooks: true, onDemandSkills: true },
+};
+
 // ── Retry ──
 
 const RETRY_DELAYS = [2_000, 4_000, 8_000];
@@ -152,6 +174,7 @@ async function saveCheckpoint(
   outputDir: string,
   data: CheckpointData,
 ): Promise<void> {
+  await mkdir(outputDir, { recursive: true });
   const tmpPath = checkpointPath(outputDir) + ".tmp";
   await writeFile(tmpPath, JSON.stringify(data, null, 2), "utf-8");
   await rename(tmpPath, checkpointPath(outputDir));
@@ -458,6 +481,32 @@ async function runConditionWorker(
           console.log();
           continue;
         }
+      } else if (condition === "mcp-both" || condition === "mcp-inspect-only" || condition === "mcp-impact-only") {
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (MCP: ${condition})...`));
+        }
+        try {
+          contextContent = await generateClarteContextKeepGraph(workDir);
+          keepGraphJson = true;
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (condition === "with-hooks") {
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (with hooks)...`));
+        }
+        try {
+          contextContent = await generateClarteContextWithHooks(workDir);
+          keepGraphJson = true;
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte with hooks failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
       } else if (condition === "placebo-random") {
         contextContent = generatePlaceboRandom();
       } else if (condition === "placebo-minimal") {
@@ -486,6 +535,20 @@ async function runConditionWorker(
           contextContent = await generateClarteBriefContext(workDir);
         } catch (err) {
           console.log(pc.red(`  ${prefix}SKIP: clarte brief failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (DELIVERY_MAP[condition]) {
+        const deliveryConfig = DELIVERY_MAP[condition]!;
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (delivery: ${condition})...`));
+        }
+        try {
+          contextContent = await generateClarteContextWithDelivery(workDir, deliveryConfig);
+          keepGraphJson = true; // keep .claude/rules/, .claude/skills/, .clarte/hooks/
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte delivery generation failed: ${(err as Error).message}`));
           if (!unit.isWarmup) callbacks.onSkip();
           console.log();
           continue;
@@ -533,6 +596,55 @@ async function runConditionWorker(
       // Run agent
       const placeholderEval = { passed: false, score: 0, criteria: [] };
 
+      // Build extra tools based on condition (MCP tools or hooks read override)
+      let extraTools: { definitions: Anthropic.Tool[]; executors: Record<string, ToolExecutor> } | undefined;
+      if (condition === "mcp-both") {
+        extraTools = {
+          definitions: MCP_TOOL_DEFINITIONS,
+          executors: { clarte_inspect: executeInspect, clarte_impact: executeImpact },
+        };
+      } else if (condition === "mcp-inspect-only") {
+        extraTools = {
+          definitions: [MCP_TOOL_DEFINITIONS[0]!],
+          executors: { clarte_inspect: executeInspect },
+        };
+      } else if (condition === "mcp-impact-only") {
+        extraTools = {
+          definitions: [MCP_TOOL_DEFINITIONS[1]!],
+          executors: { clarte_impact: executeImpact },
+        };
+      } else if (condition === "with-hooks") {
+        // Override read executor to inject graph context from context-map.json
+        extraTools = {
+          definitions: [],
+          executors: { read: createHooksReadExecutor(workDir) },
+        };
+      } else if (DELIVERY_MAP[condition]) {
+        const deliveryConfig = DELIVERY_MAP[condition]!;
+        const definitions: Anthropic.Tool[] = [];
+        const executors: Record<string, ToolExecutor> = {};
+
+        // Scoped rules and/or enriched hooks: wrap read tool
+        if (deliveryConfig.scopedRules || deliveryConfig.enrichedHooks) {
+          executors.read = createDeliveryReadExecutor(workDir);
+        }
+
+        // On-demand skills: register skill tool + inject descriptions into context
+        if (deliveryConfig.onDemandSkills) {
+          definitions.push(SKILL_TOOL_DEFINITION);
+          executors.skill = createSkillExecutor(workDir);
+
+          const skillDescriptions = await loadSkillDescriptions(workDir);
+          if (skillDescriptions && contextContent) {
+            contextContent += "\n" + skillDescriptions;
+          }
+        }
+
+        if (definitions.length > 0 || Object.keys(executors).length > 0) {
+          extraTools = { definitions, executors };
+        }
+      }
+
       if (config.verbose) {
         console.log(pc.dim(`  ${prefix}Running agent...`));
       }
@@ -552,6 +664,7 @@ async function runConditionWorker(
             evaluation: placeholderEval,
             pricing: config.pricing,
             setupDurationMs,
+            extraTools,
           }),
         label,
         config.verbose,

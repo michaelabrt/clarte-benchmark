@@ -538,6 +538,49 @@ function buildContextMapFromGraph(graph: {
   return result;
 }
 
+/** Delivery experiment flags matching clarte's ProjectConfig.delivery */
+export interface DeliveryConfig {
+  scopedRules?: boolean;
+  enrichedHooks?: boolean;
+  onDemandSkills?: boolean;
+}
+
+/**
+ * Generate context with delivery experiments enabled.
+ * Writes delivery flags to .clarte.json, runs clarte, then keeps
+ * delivery artifacts on disk for the read wrapper and skill tool.
+ */
+export async function generateClarteContextWithDelivery(
+  workDir: string,
+  delivery: DeliveryConfig,
+): Promise<string> {
+  await ensureSyntheticGitHistory(workDir);
+  await ensureClarteConfig(workDir);
+
+  // Inject delivery flags into .clarte.json
+  const configPath = join(workDir, ".clarte.json");
+  const raw = JSON.parse(await readFile(configPath, "utf-8")) as Record<string, unknown>;
+  raw.delivery = delivery;
+  await writeFile(configPath, JSON.stringify(raw, null, 2) + "\n");
+
+  await execAsync("clarte --yes", {
+    cwd: workDir,
+    timeout: 120_000,
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const contextPath = resolveContextPath(workDir);
+  const content = await readFile(contextPath, "utf-8");
+
+  // Remove main context files (injected via system prompt)
+  // but keep .claude/rules/clarte-*.md (scoped rules), .claude/skills/,
+  // and .clarte/hooks/ for delivery mechanisms
+  await rm(join(workDir, "CLAUDE.md"), { force: true });
+  await rm(contextPath, { force: true });
+
+  return content;
+}
+
 export async function cleanupWorkspace(workDir: string): Promise<void> {
   await rm(workDir, { recursive: true, force: true });
 }

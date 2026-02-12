@@ -48,8 +48,12 @@ ${pc.bold("Options:")}
                         ablation-{snapshot,conventions,test-mapping,architecture,guidelines,
                         key-files,dead-files,chokepoints,tight-coupling,cross-cutting,
                         instability-feedback,hidden-coupling,hot-files,change-coupling,
-                        layer-consistency,structure,low-value-combined}
-  --all-conditions      Run all 25 conditions (default: with-context, without-context, placebo-minimal)
+                        layer-consistency,structure,low-value-combined} |
+                        mcp-both | mcp-inspect-only | mcp-impact-only |
+                        with-hooks |
+                        delivery-{scoped,hooks,skills,scoped-hooks,hooks-skills,
+                        scoped-skills,all}
+  --all-conditions      Run all 26 conditions (default: with-context, without-context, placebo-minimal)
   --prompt-style <s>    Filter: detailed | opaque (default: both)
   --repetitions <n>     Repetitions per combination (default: 7)
   --warmup-reps <n>     Warmup reps to discard (default: 0)
@@ -61,6 +65,7 @@ ${pc.bold("Options:")}
   --max-cost <usd>      Maximum cumulative cost before stopping (e.g., --max-cost 50)
   --early-stop-pairs <n> Min completed pairs before futility/ceiling checks (default: 4)
   --resume              Resume from last checkpoint
+  --parallel            Run conditions in parallel (each condition runs sequentially)
   --list-tasks          List all available tasks and exit
   -v, --verbose         Verbose output
   -h, --help            Show help
@@ -86,6 +91,7 @@ async function main() {
       seed: { type: "string" },
       "max-turns": { type: "string", default: "25" },
       "max-tokens": { type: "string", default: "16384" },
+      temperature: { type: "string" },
       model: { type: "string", default: "claude-sonnet-4-6" },
       "output-dir": { type: "string", default: "results" },
       "all-tasks": { type: "boolean", default: false },
@@ -94,6 +100,7 @@ async function main() {
       "max-cost": { type: "string" },
       "early-stop-pairs": { type: "string", default: "4" },
       resume: { type: "boolean", default: false },
+      parallel: { type: "boolean", default: false },
       "list-tasks": { type: "boolean", default: false },
       verbose: { type: "boolean", short: "v", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -128,6 +135,11 @@ async function main() {
     "ablation-instability-feedback",
     "ablation-hidden-coupling", "ablation-hot-files", "ablation-change-coupling",
     "ablation-layer-consistency", "ablation-structure", "ablation-low-value-combined",
+    "mcp-both", "mcp-inspect-only", "mcp-impact-only",
+    "with-hooks",
+    "delivery-scoped", "delivery-hooks", "delivery-skills",
+    "delivery-scoped-hooks", "delivery-hooks-skills", "delivery-scoped-skills",
+    "delivery-all",
   ]);
   const explicitConditions = (values.condition ?? []).filter(
     (c): c is Condition => validConditions.has(c),
@@ -144,6 +156,11 @@ async function main() {
     "ablation-instability-feedback",
     "ablation-hidden-coupling", "ablation-hot-files", "ablation-change-coupling",
     "ablation-layer-consistency", "ablation-structure", "ablation-low-value-combined",
+    "mcp-both", "mcp-inspect-only", "mcp-impact-only",
+    "with-hooks",
+    "delivery-scoped", "delivery-hooks", "delivery-skills",
+    "delivery-scoped-hooks", "delivery-hooks-skills", "delivery-scoped-skills",
+    "delivery-all",
   ];
 
   let conditionFilter: Condition[];
@@ -165,7 +182,7 @@ async function main() {
   const config: BenchmarkConfig = {
     model: values.model!,
     maxTokens: parseInt(values["max-tokens"]!, 10),
-    temperature: 0,
+    temperature: values.temperature !== undefined ? parseFloat(values.temperature) : 0,
     maxTurns: parseInt(values["max-turns"]!, 10),
     repetitions: parseInt(values.repetitions!, 10),
     warmupReps: parseInt(values["warmup-reps"]!, 10),
@@ -185,6 +202,7 @@ async function main() {
     outputDir: values["output-dir"]!,
     maxCostUsd: values["max-cost"] !== undefined ? parseFloat(values["max-cost"]) : undefined,
     earlyStopMinPairs: parseInt(values["early-stop-pairs"]!, 10),
+    parallel: values.parallel!,
   };
 
   const clarteVersion = getClarteVersion();
