@@ -20,12 +20,14 @@ describe("task registry", () => {
     const validTypes = new Set([
       "file-exists",
       "content-match",
+      "glob-content-match",
       "test-pass",
       "test-count",
       "function-behavior",
       "typecheck",
       "coverage-minimum",
       "diff-check",
+      "hidden-test-pass",
     ]);
     for (const task of ALL_TASKS) {
       for (const ev of task.evaluators) {

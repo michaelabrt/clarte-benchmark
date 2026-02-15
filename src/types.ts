@@ -161,7 +161,8 @@ export type EvaluatorType =
   | "function-behavior"
   | "typecheck"
   | "coverage-minimum"
-  | "diff-check";
+  | "diff-check"
+  | "hidden-test-pass";
 
 export interface EvaluatorConfig {
   type: EvaluatorType;
