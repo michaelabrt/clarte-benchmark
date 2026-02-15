@@ -11,17 +11,33 @@ interface ScopedRule {
   body: string;
 }
 
+export interface DeliveryReadOptions {
+  /** Only inject dossier for files in this set (routing-conditional gating). */
+  matchedFiles?: Set<string>;
+  /** Use file-dossiers-trimmed.json instead of file-dossiers.json. */
+  useTrimmed?: boolean;
+}
+
 /**
  * Create a read tool executor that injects:
  * 1. Scoped rule content when a file matches paths: frontmatter globs
  * 2. Enriched hooks context-map data for per-file graph context
  *
  * Simulates Claude Code's scoped rules loading + PreToolUse hook injection.
+ *
+ * Options:
+ * - matchedFiles: only inject dossier for files in this set
+ * - useTrimmed: load file-dossiers-trimmed.json instead of file-dossiers.json
  */
-export function createDeliveryReadExecutor(workspaceDir: string): ToolExecutor {
+export function createDeliveryReadExecutor(
+  workspaceDir: string,
+  options?: DeliveryReadOptions,
+): ToolExecutor {
   let scopedRules: ScopedRule[] | null = null;
   let contextMap: Record<string, string> | null = null;
   let loaded = false;
+
+  const dossierFile = options?.useTrimmed ? "file-dossiers-trimmed.json" : "file-dossiers.json";
 
   async function loadDeliveryData(): Promise<void> {
     if (loaded) return;
@@ -42,13 +58,19 @@ export function createDeliveryReadExecutor(workspaceDir: string): ToolExecutor {
       scopedRules = null;
     }
 
-    // Load enriched hooks context-map
+    // Load enriched hooks data (dossier file preferred, context-map.json fallback)
     try {
-      const mapPath = join(workspaceDir, ".clarte", "hooks", "context-map.json");
-      const content = await readFile(mapPath, "utf-8");
+      const dossierPath = join(workspaceDir, ".clarte", "hooks", dossierFile);
+      const content = await readFile(dossierPath, "utf-8");
       contextMap = JSON.parse(content);
     } catch {
-      contextMap = null;
+      try {
+        const mapPath = join(workspaceDir, ".clarte", "hooks", "context-map.json");
+        const content = await readFile(mapPath, "utf-8");
+        contextMap = JSON.parse(content);
+      } catch {
+        contextMap = null;
+      }
     }
   }
 
@@ -72,11 +94,14 @@ export function createDeliveryReadExecutor(workspaceDir: string): ToolExecutor {
       }
     }
 
-    // Inject enriched hooks context-map
+    // Inject enriched hooks context-map (gated by matchedFiles if provided)
     if (contextMap) {
-      const ctx = contextMap[rel] || contextMap[filePath];
-      if (ctx) {
-        result.output += `\n\n[Graph context for ${rel}]\n${ctx}`;
+      const shouldInject = !options?.matchedFiles || options.matchedFiles.has(rel);
+      if (shouldInject) {
+        const ctx = contextMap[rel] || contextMap[filePath];
+        if (ctx) {
+          result.output += `\n\n[Graph context for ${rel}]\n${ctx}`;
+        }
       }
     }
 
