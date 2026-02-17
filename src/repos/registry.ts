@@ -42,6 +42,14 @@ export const REPOS: RepoDefinition[] = [
     setupCommand: "npm ci",
   },
   {
+    id: "ecommerce-api-quality",
+    gitUrl: null,
+    pinnedCommit: null,
+    fixturePath: "fixtures/ecommerce-api-quality",
+    language: "typescript",
+    setupCommand: "npm ci",
+  },
+  {
     id: "nestjs-api",
     gitUrl: null,
     pinnedCommit: null,

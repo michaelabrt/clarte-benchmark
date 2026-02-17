@@ -7,6 +7,7 @@ import { LARGE_PROJECT_TASKS } from "./large-project.js";
 import { ZOD_TASKS } from "./zod.js";
 import { ECOMMERCE_TASKS } from "./ecommerce.js";
 import { NESTJS_TASKS } from "./nestjs.js";
+import { QUALITY_TASKS } from "./quality.js";
 
 export const ALL_TASKS: TaskDefinition[] = [
   ...BUG_FIX_TASKS,
@@ -17,6 +18,7 @@ export const ALL_TASKS: TaskDefinition[] = [
   ...ZOD_TASKS,
   ...ECOMMERCE_TASKS,
   ...NESTJS_TASKS,
+  ...QUALITY_TASKS,
 ];
 
 /**
