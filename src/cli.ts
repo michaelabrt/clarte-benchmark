@@ -52,7 +52,7 @@ ${pc.bold("Options:")}
                         mcp-both | mcp-inspect-only | mcp-impact-only |
                         with-hooks |
                         delivery-{scoped,hooks,skills,scoped-hooks,hooks-skills,
-                        scoped-skills,all}
+                        scoped-skills,all,dossier-llm,directory}
   --all-conditions      Run all 26 conditions (default: with-context, without-context, placebo-minimal)
   --prompt-style <s>    Filter: detailed | opaque (default: both)
   --repetitions <n>     Repetitions per combination (default: 7)
@@ -139,7 +139,15 @@ async function main() {
     "with-hooks",
     "delivery-scoped", "delivery-hooks", "delivery-skills",
     "delivery-scoped-hooks", "delivery-hooks-skills", "delivery-scoped-skills",
-    "delivery-all",
+    "delivery-all", "delivery-skills-hooks",
+    "delivery-progressive",
+    "delivery-prompt", "delivery-prompt-skills",
+    "delivery-dossier",
+    "delivery-dossier-llm",
+    "delivery-directory",
+    "ablation-keep-core-only",
+    "with-negative-framing",
+    "behavioral-test-stop",
   ]);
   const explicitConditions = (values.condition ?? []).filter(
     (c): c is Condition => validConditions.has(c),
@@ -160,7 +168,12 @@ async function main() {
     "with-hooks",
     "delivery-scoped", "delivery-hooks", "delivery-skills",
     "delivery-scoped-hooks", "delivery-hooks-skills", "delivery-scoped-skills",
-    "delivery-all",
+    "delivery-all", "delivery-skills-hooks",
+    "delivery-progressive",
+    "delivery-prompt", "delivery-prompt-skills",
+    "delivery-dossier",
+    "delivery-dossier-llm",
+    "delivery-directory",
   ];
 
   let conditionFilter: Condition[];

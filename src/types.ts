@@ -84,7 +84,17 @@ export type Condition =
   | "delivery-scoped-hooks"
   | "delivery-hooks-skills"
   | "delivery-scoped-skills"
-  | "delivery-all";
+  | "delivery-all"
+  | "delivery-skills-hooks"
+  | "delivery-progressive"
+  | "delivery-prompt"
+  | "delivery-prompt-skills"
+  | "delivery-dossier"
+  | "delivery-dossier-llm"
+  | "delivery-directory"
+  | "ablation-keep-core-only"
+  | "with-negative-framing"
+  | "behavioral-test-stop";
 
 // ── Metrics ──
 

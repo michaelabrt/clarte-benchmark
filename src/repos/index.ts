@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, readFile, writeFile, cp } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
-import { join, resolve } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import type { RepoDefinition } from "../types.js";
 
@@ -105,6 +105,21 @@ export async function generateClarteContext(workDir: string): Promise<string> {
   return content;
 }
 
+export async function generateClarteContextNegativeFraming(workDir: string): Promise<string> {
+  await ensureSyntheticGitHistory(workDir);
+  await ensureClarteConfig(workDir);
+  await execAsync("clarte --yes --experimental-negative-framing", {
+    cwd: workDir,
+    timeout: 120_000,
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const contextPath = resolveContextPath(workDir);
+  const content = await readFile(contextPath, "utf-8");
+  await removeClarteArtifacts(workDir);
+  return content;
+}
+
 /**
  * Remove Clarté-generated artifacts from a workspace so the agent
  * cannot read them directly — context is injected via system prompt only.
@@ -150,6 +165,14 @@ DjangoShop is a Python/Django e-commerce platform using PostgreSQL, Celery for a
  */
 export function generatePlaceboMinimal(language: string, testFramework: string): string {
   return `# Project\n\nA ${language} project. Tests use ${testFramework}.\n`;
+}
+
+/**
+ * Generate placebo-minimal + behavioral instruction to stop re-running tests.
+ * Tests whether a single behavioral instruction reduces tail waste.
+ */
+export function generateBehavioralTestStop(language: string, testFramework: string): string {
+  return `# Project\n\nA ${language} project. Tests use ${testFramework}.\n\nAfter editing, run tests once. Do not re-run tests to reformat output. If tests pass, stop.\n`;
 }
 
 /**
@@ -453,89 +476,12 @@ export async function generateClarteContextWithHooks(workDir: string): Promise<s
   const contextPath = resolveContextPath(workDir);
   const content = await readFile(contextPath, "utf-8");
 
-  // Build context map from graph.json for the read tool wrapper
-  const graphPath = join(workDir, ".clarte", "graph.json");
-  try {
-    const graphJson = await readFile(graphPath, "utf-8");
-    const graph = JSON.parse(graphJson);
-    const map = buildContextMapFromGraph(graph);
-    const hooksDir = join(workDir, ".clarte", "hooks");
-    await mkdir(hooksDir, { recursive: true });
-    await writeFile(join(hooksDir, "context-map.json"), JSON.stringify(map, null, 2));
-  } catch {
-    // No graph available; hooks condition degrades to with-context
-  }
-
-  // Remove context file artifacts but keep .clarte/ for hook data
+  // clarte --yes already generates .clarte/hooks/context-map.json
+  // (production code, byte-identical). Just remove context files
+  // but keep .clarte/ for hook data.
   await rm(join(workDir, "CLAUDE.md"), { force: true });
   await rm(contextPath, { force: true });
   return content;
-}
-
-/**
- * Build a context map from a persisted graph. Lightweight inline version
- * that mirrors src/hooks/context-map.ts from clarte without requiring a build import.
- */
-function buildContextMapFromGraph(graph: {
-  files: Record<string, {
-    role: string | null;
-    betweenness: number;
-    isChokepoint: boolean;
-    separatesComponents: number;
-    testFiles: string[];
-  }>;
-  edges: Array<{ from: string; to: string }>;
-  changeCoupling: Array<{ fileA: string; fileB: string; confidence: number; coChangeCount: number }>;
-}): Record<string, string> {
-  const pct = (v: number) => `${Math.round(v * 100)}%`;
-  const result: Record<string, string> = {};
-
-  // Build reverse adjacency for transitive test discovery
-  const rev = new Map<string, string[]>();
-  for (const e of graph.edges) {
-    let arr = rev.get(e.to);
-    if (!arr) { arr = []; rev.set(e.to, arr); }
-    arr.push(e.from);
-  }
-
-  for (const [filePath, file] of Object.entries(graph.files)) {
-    const hasBetweenness = file.betweenness > 0.1;
-    const hasChokepoint = file.isChokepoint;
-
-    const coChange = graph.changeCoupling
-      .filter((c) => c.fileA === filePath || c.fileB === filePath)
-      .map((c) => ({ file: c.fileA === filePath ? c.fileB : c.fileA, confidence: c.confidence }))
-      .sort((a, b) => b.confidence - a.confidence)
-      .slice(0, 3);
-    const hasCoChange = coChange.length > 0;
-
-    // Simple transitive test discovery (BFS up to depth 10)
-    const directTests = new Set(file.testFiles);
-    const integrationTests: string[] = [];
-    const visited = new Set<string>([filePath]);
-    const queue: Array<{ f: string; d: number }> = [];
-    for (const imp of rev.get(filePath) ?? []) queue.push({ f: imp, d: 1 });
-    while (queue.length > 0 && integrationTests.length < 5) {
-      const { f, d } = queue.shift()!;
-      if (visited.has(f) || d > 10) continue;
-      visited.add(f);
-      if (/\.(test|spec)\.[jt]sx?$/.test(f) && !directTests.has(f)) integrationTests.push(f);
-      for (const next of rev.get(f) ?? []) if (!visited.has(next)) queue.push({ f: next, d: d + 1 });
-    }
-    const hasIntegrationTests = integrationTests.length > 0;
-
-    if (!hasBetweenness && !hasChokepoint && !hasCoChange && !hasIntegrationTests) continue;
-
-    const lines: string[] = [];
-    lines.push(`role: ${file.role ?? "Leaf"} | betweenness: ${pct(file.betweenness)}`);
-    if (hasChokepoint) lines.push(`chokepoint: separates ${file.separatesComponents} components`);
-    if (hasCoChange) lines.push(`cochange: ${coChange.map((c) => `${c.file} (${pct(c.confidence)})`).join(" | ")}`);
-    if (hasIntegrationTests) lines.push(`tests: ${integrationTests.join(" | ")}`);
-
-    result[filePath] = lines.join("\n");
-  }
-
-  return result;
 }
 
 /** Delivery experiment flags matching clarte's ProjectConfig.delivery */
@@ -543,6 +489,7 @@ export interface DeliveryConfig {
   scopedRules?: boolean;
   enrichedHooks?: boolean;
   onDemandSkills?: boolean;
+  progressive?: boolean;
 }
 
 /**
@@ -579,6 +526,170 @@ export async function generateClarteContextWithDelivery(
   await rm(contextPath, { force: true });
 
   return content;
+}
+
+// ── Per-directory delivery experiment ──
+
+/**
+ * Sections that stay in the lean CLAUDE.md (truly global, not localizable).
+ * Everything else gets redistributed to per-directory context.
+ */
+const GLOBAL_SECTIONS = new Set([
+  "what-is-this", "tech-stack", "config-constraints",
+  "architecture", "conventions", "structure", "monorepo-structure",
+  "key-patterns", "gotchas", "development",
+  "package-dependencies", "framework-hints", "circular-deps",
+]);
+
+interface ParsedSection {
+  /** Slug derived from the heading (e.g. "key-files", "working-guidelines") */
+  slug: string;
+  /** Full markdown text including the ## heading */
+  text: string;
+}
+
+/**
+ * Parse a CLAUDE.md / clarte.md into sections by `## Header` boundaries.
+ * Returns the preamble (everything before the first ##) and an array of sections.
+ */
+function parseSections(content: string): { preamble: string; sections: ParsedSection[] } {
+  const lines = content.split("\n");
+  const sections: ParsedSection[] = [];
+  let preamble = "";
+  let currentSlug: string | null = null;
+  let currentLines: string[] = [];
+
+  function flush() {
+    if (currentSlug !== null) {
+      sections.push({ slug: currentSlug, text: currentLines.join("\n") });
+    } else {
+      preamble = currentLines.join("\n");
+    }
+  }
+
+  for (const line of lines) {
+    const match = line.match(/^## (.+)$/);
+    if (match) {
+      flush();
+      const heading = match[1]!;
+      currentSlug = heading.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+      currentLines = [line];
+    } else {
+      currentLines.push(line);
+    }
+  }
+  flush();
+
+  return { preamble, sections };
+}
+
+/**
+ * Extract file paths from a redistributed section's text.
+ * Scans for backtick-quoted paths like `src/foo/bar.ts` in table cells and bullet points.
+ */
+function extractFilePaths(sectionText: string): string[] {
+  const paths: string[] = [];
+  const pathPattern = /`(src\/[^`]+\.[a-zA-Z]+)`/g;
+  let m: RegExpExecArray | null;
+  while ((m = pathPattern.exec(sectionText)) !== null) {
+    paths.push(m[1]!);
+  }
+  return paths;
+}
+
+/**
+ * Get the directory key for grouping. Uses the second-level directory
+ * (e.g. `src/services` from `src/services/user-service.ts`).
+ * Files at root level (`src/index.ts`) get grouped under `src/`.
+ */
+function directoryKey(filePath: string): string {
+  const dir = dirname(filePath);
+  // If file is directly in src/ (dirname = "src"), group under "src/"
+  if (dir === "src") return "src/";
+  // Otherwise use the second-level directory: src/services, src/types, etc.
+  const parts = dir.split("/");
+  if (parts.length >= 2) return parts.slice(0, 2).join("/") + "/";
+  return dir + "/";
+}
+
+/**
+ * Generate per-directory context by splitting the full CLAUDE.md into
+ * global (lean) and per-directory sections.
+ *
+ * 1. Runs `clarte --yes` (default budgeted generation)
+ * 2. Parses sections by ## boundaries
+ * 3. Splits into global (lean CLAUDE.md) and redistributed (per-directory)
+ * 4. For each redistributed section, extracts file paths, groups by directory
+ * 5. Writes `directory-context.json` to `.clarte/hooks/`
+ * 6. Returns lean CLAUDE.md content
+ */
+export async function generateClarteContextForDirectory(workDir: string): Promise<string> {
+  await ensureSyntheticGitHistory(workDir);
+  await ensureClarteConfig(workDir);
+  await execAsync("clarte --yes", {
+    cwd: workDir,
+    timeout: 120_000,
+    env: { ...process.env, CLARTE_THEME: "dark" },
+  });
+
+  const contextPath = resolveContextPath(workDir);
+  const fullContent = await readFile(contextPath, "utf-8");
+  const { preamble, sections } = parseSections(fullContent);
+
+  // Split sections into global (kept) and redistributed (per-directory)
+  const globalSections: string[] = [preamble];
+  const redistributedSections: ParsedSection[] = [];
+
+  for (const section of sections) {
+    if (GLOBAL_SECTIONS.has(section.slug)) {
+      globalSections.push(section.text);
+    } else {
+      redistributedSections.push(section);
+    }
+  }
+
+  // Build per-directory context map
+  const dirMap = new Map<string, string[]>();
+
+  for (const section of redistributedSections) {
+    const paths = extractFilePaths(section.text);
+    if (paths.length === 0) {
+      // Section has no file paths (rare) - include in all directories
+      // by adding to the global lean context instead
+      globalSections.push(section.text);
+      continue;
+    }
+
+    // Group this section's content by directory
+    const dirs = new Set(paths.map(directoryKey));
+    for (const dir of dirs) {
+      if (!dirMap.has(dir)) dirMap.set(dir, []);
+      dirMap.get(dir)!.push(section.text);
+    }
+  }
+
+  // Serialize directory context map
+  const directoryContext: Record<string, string> = {};
+  for (const [dir, blocks] of dirMap) {
+    directoryContext[dir] = blocks.join("\n\n");
+  }
+
+  // Write to .clarte/hooks/directory-context.json
+  const hooksDir = join(workDir, ".clarte", "hooks");
+  await mkdir(hooksDir, { recursive: true });
+  await writeFile(
+    join(hooksDir, "directory-context.json"),
+    JSON.stringify(directoryContext, null, 2),
+  );
+
+  // Build lean CLAUDE.md
+  const leanContent = globalSections.join("\n\n");
+
+  // Remove main context files but keep .clarte/ for directory-context.json
+  await rm(join(workDir, "CLAUDE.md"), { force: true });
+  await rm(contextPath, { force: true });
+
+  return leanContent;
 }
 
 export async function cleanupWorkspace(workDir: string): Promise<void> {

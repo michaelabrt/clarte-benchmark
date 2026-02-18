@@ -187,6 +187,14 @@ function conditionLabel(c: Condition): string {
     case "ablation-structure": return "Ablation (-structure)";
     case "ablation-low-value-combined": return "Ablation (-low-value-combined)";
     case "with-per-file-docs": return "With Per-File Docs";
+    case "mcp-both": return "MCP (Both Tools)";
+    case "mcp-inspect-only": return "MCP (Inspect Only)";
+    case "mcp-impact-only": return "MCP (Impact Only)";
+    case "with-hooks": return "With Hooks";
+    default: {
+      // delivery-* and other conditions: title-case the slug
+      return c.split("-").map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ");
+    }
   }
 }
 

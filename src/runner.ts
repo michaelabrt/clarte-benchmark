@@ -24,9 +24,11 @@ import {
   prepareWorkspace,
   runSetupCommand,
   generateClarteContext,
+  generateClarteContextNegativeFraming,
   generateClarteContextWithDelivery,
   generatePlaceboRandom,
   generatePlaceboMinimal,
+  generateBehavioralTestStop,
   generateStaleContext,
   generateMisleadingContext,
   generateClarteDiffContext,
@@ -36,6 +38,7 @@ import {
   generateClarteContextWithDocs,
   generateClarteContextKeepGraph,
   generateClarteContextWithHooks,
+  generateClarteContextForDirectory,
   cleanupWorkspace,
   removeClarteArtifacts,
 } from "./repos/index.js";
@@ -44,7 +47,9 @@ import type { ToolExecutor } from "./types.js";
 import { MCP_TOOL_DEFINITIONS, executeInspect, executeImpact } from "./tools/clarte-mcp.js";
 import { createHooksReadExecutor } from "./tools/hooks-read.js";
 import { createDeliveryReadExecutor } from "./tools/delivery-read.js";
+import { createDirectoryReadExecutor } from "./tools/directory-read.js";
 import { SKILL_TOOL_DEFINITION, createSkillExecutor, loadSkillDescriptions } from "./tools/skill-tool.js";
+import { buildPromptContext } from "./tools/prompt-context.js";
 import type { DeliveryConfig } from "./repos/index.js";
 import { runEvaluators } from "./evaluators/index.js";
 import { estimateDryRunCost } from "./cost.js";
@@ -105,6 +110,7 @@ const ABLATION_MAP: Partial<Record<Condition, string>> = {
   "ablation-layer-consistency": "layer-consistency",
   "ablation-structure": "structure",
   "ablation-low-value-combined": "dead-files,chokepoints,tight-coupling,hidden-coupling,layer-consistency",
+  "ablation-keep-core-only": "code-snapshot,conventions,test-mapping,architecture,dead-files,chokepoints,tight-coupling,cross-cutting,hidden-coupling,hot-files,layer-consistency,structure",
 };
 
 // ── Delivery experiment mapping (progressive disclosure conditions) ──
@@ -117,6 +123,7 @@ const DELIVERY_MAP: Partial<Record<Condition, DeliveryConfig>> = {
   "delivery-hooks-skills": { enrichedHooks: true, onDemandSkills: true },
   "delivery-scoped-skills": { scopedRules: true, onDemandSkills: true },
   "delivery-all": { scopedRules: true, enrichedHooks: true, onDemandSkills: true },
+  "delivery-progressive": { progressive: true },
 };
 
 // ── Retry ──
@@ -175,9 +182,15 @@ async function saveCheckpoint(
   data: CheckpointData,
 ): Promise<void> {
   await mkdir(outputDir, { recursive: true });
-  const tmpPath = checkpointPath(outputDir) + ".tmp";
+  // Use pid-suffixed tmp file to avoid race conditions in parallel mode
+  const tmpPath = checkpointPath(outputDir) + `.${process.pid}.tmp`;
   await writeFile(tmpPath, JSON.stringify(data, null, 2), "utf-8");
-  await rename(tmpPath, checkpointPath(outputDir));
+  try {
+    await rename(tmpPath, checkpointPath(outputDir));
+  } catch {
+    // Parallel workers may race; swallow ENOENT from concurrent renames
+    await rm(tmpPath, { force: true });
+  }
 }
 
 async function loadCheckpoint(
@@ -456,6 +469,7 @@ async function runConditionWorker(
       // Generate context based on condition
       let contextContent: string | null = null;
       let keepGraphJson = false;
+      let dossierMatchedFiles: Set<string> | undefined;
       if (condition === "with-context") {
         if (config.verbose) {
           console.log(pc.dim(`  ${prefix}Generating clarte context...`));
@@ -464,6 +478,18 @@ async function runConditionWorker(
           contextContent = await generateClarteContext(workDir);
         } catch (err) {
           console.log(pc.red(`  ${prefix}SKIP: clarte generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (condition === "with-negative-framing") {
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (negative framing)...`));
+        }
+        try {
+          contextContent = await generateClarteContextNegativeFraming(workDir);
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte negative framing failed: ${(err as Error).message}`));
           if (!unit.isWarmup) callbacks.onSkip();
           console.log();
           continue;
@@ -511,6 +537,8 @@ async function runConditionWorker(
         contextContent = generatePlaceboRandom();
       } else if (condition === "placebo-minimal") {
         contextContent = generatePlaceboMinimal(repo.language, "vitest");
+      } else if (condition === "behavioral-test-stop") {
+        contextContent = generateBehavioralTestStop(repo.language, "vitest");
       } else if (condition === "stale-context") {
         contextContent = generateStaleContext(repo.language);
       } else if (condition === "misleading-context") {
@@ -538,6 +566,81 @@ async function runConditionWorker(
           if (!unit.isWarmup) callbacks.onSkip();
           console.log();
           continue;
+        }
+      } else if (condition === "delivery-skills-hooks") {
+        // Skills (slim main file + skill tool) + normal hooks (context-map on read)
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (delivery: skills + normal hooks)...`));
+        }
+        try {
+          contextContent = await generateClarteContextWithDelivery(workDir, { onDemandSkills: true });
+          keepGraphJson = true;
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte delivery generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (condition === "delivery-directory") {
+        // Per-directory injection: lean CLAUDE.md + aggregated directory context on read
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (delivery-directory)...`));
+        }
+        try {
+          contextContent = await generateClarteContextForDirectory(workDir);
+          keepGraphJson = true;
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte directory generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+      } else if (condition === "delivery-dossier" || condition === "delivery-dossier-llm") {
+        // Three-layer system: prompt routing table + trimmed dossier on read (routing-conditional)
+        const useLLM = condition === "delivery-dossier-llm";
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (${condition})...`));
+        }
+        try {
+          contextContent = await generateClarteContextWithDelivery(workDir, { enrichedHooks: true });
+          keepGraphJson = true;
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte delivery generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+        {
+          const dossierPrompt = task.prompt;
+          const promptResult = await buildPromptContext(workDir, dossierPrompt, { useLLM });
+          if (promptResult && contextContent) {
+            contextContent = promptResult.text + "\n\n" + contextContent;
+            // Store matched files for routing-conditional read injection below
+            dossierMatchedFiles = new Set(promptResult.matchedFiles);
+          }
+        }
+      } else if (condition === "delivery-prompt" || condition === "delivery-prompt-skills") {
+        // Prompt context injection: enriched hooks + prompt index, optionally with skills
+        const deliveryConfig: DeliveryConfig = condition === "delivery-prompt-skills"
+          ? { enrichedHooks: true, onDemandSkills: true }
+          : { enrichedHooks: true };
+        if (config.verbose) {
+          console.log(pc.dim(`  ${prefix}Generating clarte context (${condition})...`));
+        }
+        try {
+          contextContent = await generateClarteContextWithDelivery(workDir, deliveryConfig);
+          keepGraphJson = true;
+        } catch (err) {
+          console.log(pc.red(`  ${prefix}SKIP: clarte delivery generation failed: ${(err as Error).message}`));
+          if (!unit.isWarmup) callbacks.onSkip();
+          console.log();
+          continue;
+        }
+        // Inject prompt context based on task prompt
+        const taskPrompt = task.prompt;
+        const promptResult = await buildPromptContext(workDir, taskPrompt);
+        if (promptResult && contextContent) {
+          contextContent = promptResult.text + "\n\n" + contextContent;
         }
       } else if (DELIVERY_MAP[condition]) {
         const deliveryConfig = DELIVERY_MAP[condition]!;
@@ -619,18 +722,73 @@ async function runConditionWorker(
           definitions: [],
           executors: { read: createHooksReadExecutor(workDir) },
         };
+      } else if (condition === "delivery-skills-hooks") {
+        // Skills + normal (non-enriched) hooks read executor
+        const definitions: Anthropic.Tool[] = [SKILL_TOOL_DEFINITION];
+        const executors: Record<string, ToolExecutor> = {
+          skill: createSkillExecutor(workDir),
+          read: createHooksReadExecutor(workDir),
+        };
+
+        const skillDescriptions = await loadSkillDescriptions(workDir);
+        if (skillDescriptions && contextContent) {
+          contextContent += "\n" + skillDescriptions;
+        }
+
+        extraTools = { definitions, executors };
+      } else if (condition === "delivery-directory") {
+        // Per-directory read executor: inject aggregated context once per directory
+        extraTools = {
+          definitions: [],
+          executors: { read: createDirectoryReadExecutor(workDir) },
+        };
+      } else if (condition === "delivery-dossier" || condition === "delivery-dossier-llm") {
+        // Routing-conditional trimmed dossier: only inject for files matched
+        // by the prompt routing table, using the trimmed (2-4 line) format.
+        if (dossierMatchedFiles && dossierMatchedFiles.size > 0) {
+          const definitions: Anthropic.Tool[] = [];
+          const executors: Record<string, ToolExecutor> = {};
+          executors.read = createDeliveryReadExecutor(workDir, {
+            matchedFiles: dossierMatchedFiles,
+            useTrimmed: true,
+          });
+          extraTools = { definitions, executors };
+        }
+      } else if (condition === "delivery-prompt" || condition === "delivery-prompt-skills") {
+        // Prompt brief is already prepended to contextContent above.
+        // No read injection: the prompt fires before any exploration; mixing in
+        // read injection conflates the two mechanisms and makes delivery-prompt
+        // equivalent to delivery-hooks with an extra prefix.
+        const definitions: Anthropic.Tool[] = [];
+        const executors: Record<string, ToolExecutor> = {};
+
+        if (condition === "delivery-prompt-skills") {
+          definitions.push(SKILL_TOOL_DEFINITION);
+          executors.skill = createSkillExecutor(workDir);
+
+          const skillDescriptions = await loadSkillDescriptions(workDir);
+          if (skillDescriptions && contextContent) {
+            contextContent += "\n" + skillDescriptions;
+          }
+        }
+
+        if (definitions.length > 0 || Object.keys(executors).length > 0) {
+          extraTools = { definitions, executors };
+        }
       } else if (DELIVERY_MAP[condition]) {
         const deliveryConfig = DELIVERY_MAP[condition]!;
         const definitions: Anthropic.Tool[] = [];
         const executors: Record<string, ToolExecutor> = {};
 
-        // Scoped rules and/or enriched hooks: wrap read tool
-        if (deliveryConfig.scopedRules || deliveryConfig.enrichedHooks) {
+        // Scoped rules and/or enriched hooks: wrap read tool.
+        // progressive implies both scopedRules and enrichedHooks at generation time.
+        if (deliveryConfig.scopedRules || deliveryConfig.enrichedHooks || deliveryConfig.progressive) {
           executors.read = createDeliveryReadExecutor(workDir);
         }
 
-        // On-demand skills: register skill tool + inject descriptions into context
-        if (deliveryConfig.onDemandSkills) {
+        // On-demand skills: register skill tool + inject descriptions into context.
+        // progressive implies onDemandSkills at generation time.
+        if (deliveryConfig.onDemandSkills || deliveryConfig.progressive) {
           definitions.push(SKILL_TOOL_DEFINITION);
           executors.skill = createSkillExecutor(workDir);
 
