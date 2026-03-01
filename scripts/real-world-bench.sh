@@ -108,7 +108,7 @@ add tests."
     COMMIT="65dea3c0f562203fa729d1bed2775c11efa21845"
     ISSUE_TAG="#6326 (SQLite simple-enum array)"
     INSTALL_CMD="pnpm install"
-    MAX_BUDGET="3.00"
+    MAX_BUDGET="${MAX_BUDGET:-3.00}"
 
     PLACEBO_TEXT="# TypeORM
 A TypeScript ORM for Node.js. Supports many SQL databases. Tests use mocha."
@@ -220,13 +220,21 @@ ALLOWED_TOOLS="Read,Write,Edit,Glob,Grep,Bash"
 CONDITION="${CONDITION:-${1:-all}}"
 BENCH_DIR="${2:-/tmp/clarte-bench-$(date +%Y%m%d-%H%M%S)}"
 RESULTS_DIR="$BENCH_DIR/results"
-CLARTE_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CLARTE_ROOT="${CLARTE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 CLARTE_BIN="$CLARTE_ROOT/src/index.ts"
 R7_ASSETS="$CLARTE_ROOT/scripts/r7-assets"
+
+if [ ! -f "$CLARTE_ROOT/dist/index.js" ]; then
+  echo "ERROR: $CLARTE_ROOT/dist/index.js not found."
+  echo "Set CLARTE_ROOT to the clarte project directory, e.g.:"
+  echo "  CLARTE_ROOT=/path/to/clarte $0 $*"
+  exit 1
+fi
 
 mkdir -p "$RESULTS_DIR"
 echo "Benchmark dir: $BENCH_DIR"
 echo "Results dir:   $RESULTS_DIR"
+echo "Clarte root:   $CLARTE_ROOT"
 echo ""
 
 # ── Helpers ─────────────────────────────────────────────────────────
@@ -356,12 +364,20 @@ print_results() {
   printf "%-14s | %6s | %13s | %12s | %13s | %8s\n" "Condition" "Turns" "Cache Write" "Cache Read" "Output Tokens" "Cost"
   printf "%-14s-|-%6s-|-%13s-|-%12s-|-%13s-|-%8s\n" "--------------" "------" "-------------" "------------" "-------------" "--------"
 
-  for name in placebo clarte phone-book pointer direct direct-1 direct-2 direct-3 edit-targets pre-flight; do
+  for name in placebo clarte phone-book pointer direct direct-1 direct-2 direct-3 edit-targets pre-flight pre-flight-minimal; do
+    # Check for single result file
     local file="$RESULTS_DIR/${name}.json"
     if [ -f "$file" ] && [ -s "$file" ]; then
       IFS='|' read -r turns cw cr output cost <<< "$(extract_metrics "$file")"
       printf "%-14s | %6s | %13s | %12s | %13s | \$%s\n" "$name" "$turns" "$cw" "$cr" "$output" "$cost"
     fi
+    # Check for numbered result files (from RUNS loop)
+    for numbered in "$RESULTS_DIR/${name}"-[0-9]*.json; do
+      [ -f "$numbered" ] && [ -s "$numbered" ] || continue
+      local label="${name}#$(basename "$numbered" .json | grep -o '[0-9]*$')"
+      IFS='|' read -r turns cw cr output cost <<< "$(extract_metrics "$numbered")"
+      printf "%-14s | %6s | %13s | %12s | %13s | \$%s\n" "$label" "$turns" "$cw" "$cr" "$output" "$cost"
+    done
   done
 
   echo ""
@@ -402,7 +418,20 @@ CLARTE_CFG_EOF
   echo "[clarte] Running clarte --yes (budgeted output + hooks)..."
   (cd "$work_dir" && node "$CLARTE_ROOT/dist/index.js" --yes 2>/dev/null) || true
 
-  run_condition "clarte" "$work_dir"
+  for i in $(seq 1 "$RUNS"); do
+    local result_file="$RESULTS_DIR/clarte-${i}.json"
+    echo "[clarte] Run $i/$RUNS (budget \$$MAX_BUDGET)..."
+    (cd "$work_dir" && git checkout --quiet . 2>/dev/null) || true
+    (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
+      --output-format json \
+      --model "${MODEL:-sonnet}" \
+      --max-budget-usd "$MAX_BUDGET" \
+      --allowedTools "$ALLOWED_TOOLS" \
+      --dangerously-skip-permissions \
+      > "$result_file" 2>/dev/null) || true
+    echo "[clarte] Run $i done."
+    collect_session_log "clarte" "$work_dir" "$result_file"
+  done
 }
 
 run_pointer() {
@@ -833,14 +862,22 @@ CLARTE_CFG_EOF
   mkdir -p "$work_dir/.clarte"
   cat > "$resolve_script" << RESOLVE_EOF
 import { loadPersistedGraph } from "$CLARTE_ROOT/src/graph/persist.ts";
-import { resolveEditTargets } from "$CLARTE_ROOT/src/cli/resolve-targets.ts";
+import { resolveEditTargets, promptMentionsTargets } from "$CLARTE_ROOT/src/cli/resolve-targets.ts";
 import { writeFileSync } from "node:fs";
 
+const query = process.argv[2];
 const graph = await loadPersistedGraph("$work_dir");
 if (!graph) process.exit(0);
 
-const targets = resolveEditTargets(process.argv[2], graph);
+const targets = resolveEditTargets(query, graph);
 if (targets.length === 0) process.exit(0);
+
+// Skip pre-flight when the prompt already names the target file
+if (promptMentionsTargets(query, targets)) {
+  process.stderr.write("SKIP_PREFLIGHT\\n");
+  process.stdout.write(targets.join("\\n"));
+  process.exit(0);
+}
 
 // Build enriched task-context.md with per-file symbol hints
 const lines: string[] = [
@@ -860,47 +897,166 @@ for (const fp of targets) {
   }
   lines.push("");
 }
-writeFileSync(process.argv[3], lines.join("\n"));
+writeFileSync(process.argv[3], lines.join("\\n"));
 
 // Output paths for bash flow control
-process.stdout.write(targets.join("\n"));
+process.stdout.write(targets.join("\\n"));
 RESOLVE_EOF
 
   local targets resolve_stderr
   resolve_stderr=$(mktemp)
   targets=$(npx tsx "$resolve_script" "$ISSUE_TEXT" "$task_context_out" 2>"$resolve_stderr") || true
-  if [ -s "$resolve_stderr" ]; then
-    echo "[pre-flight] Resolve stderr: $(cat "$resolve_stderr")"
+  local skip_preflight=0
+  if grep -q "SKIP_PREFLIGHT" "$resolve_stderr" 2>/dev/null; then
+    skip_preflight=1
+    echo "[pre-flight] Prompt already mentions target files, skipping pre-flight agent."
+    # --allowedTools is ignored by --dangerously-skip-permissions, so remove the agent entirely
+    rm -f "$work_dir/.claude/agents/clarte-pre-flight.md"
+    rm -f "$task_context_out"
+    # Strip agent directive from CLAUDE.md, keep the rest
+    sed -i '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
   fi
   rm -f "$resolve_script" "$resolve_stderr"
-
-  local result_file="$RESULTS_DIR/pre-flight.json"
 
   if [ -n "$targets" ]; then
     echo "[pre-flight] Targets resolved:"
     echo "$targets" | sed 's/^/  - /'
-
-    echo "[pre-flight] Running claude -p with pre-flight gate (budget \$$MAX_BUDGET)..."
-    (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
-      --output-format json \
-      --model "${MODEL:-sonnet}" \
-      --max-budget-usd "$MAX_BUDGET" \
-      --allowedTools "$ALLOWED_TOOLS,Agent" \
-      --dangerously-skip-permissions \
-      > "$result_file" 2>/dev/null) || true
-  else
-    echo "[pre-flight] No targets resolved, running plain claude -p..."
-    (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
-      --output-format json \
-      --model "${MODEL:-sonnet}" \
-      --max-budget-usd "$MAX_BUDGET" \
-      --allowedTools "$ALLOWED_TOOLS" \
-      --dangerously-skip-permissions \
-      > "$result_file" 2>/dev/null) || true
   fi
 
-  echo "[pre-flight] Done. Result: $result_file"
-  collect_session_log "pre-flight" "$work_dir" "$result_file"
+  local allowed="$ALLOWED_TOOLS"
+  [ "$skip_preflight" = "0" ] && [ -n "$targets" ] && allowed="$ALLOWED_TOOLS,Agent"
+
+  for i in $(seq 1 "$RUNS"); do
+    local result_file="$RESULTS_DIR/pre-flight-${i}.json"
+    if [ "$skip_preflight" = "1" ]; then
+      echo "[pre-flight] Run $i/$RUNS without pre-flight (budget \$$MAX_BUDGET)..."
+    elif [ -n "$targets" ]; then
+      echo "[pre-flight] Run $i/$RUNS with pre-flight gate (budget \$$MAX_BUDGET)..."
+    else
+      echo "[pre-flight] Run $i/$RUNS, no targets resolved (budget \$$MAX_BUDGET)..."
+    fi
+    (cd "$work_dir" && git checkout --quiet . 2>/dev/null) || true
+    (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
+      --output-format json \
+      --model "${MODEL:-sonnet}" \
+      --max-budget-usd "$MAX_BUDGET" \
+      --allowedTools "$allowed" \
+      --dangerously-skip-permissions \
+      > "$result_file" 2>/dev/null) || true
+    echo "[pre-flight] Run $i done."
+    collect_session_log "pre-flight" "$work_dir" "$result_file"
+  done
+}
+
+run_pre_flight_minimal() {
+  local work_dir="$BENCH_DIR/pre-flight-minimal"
+  clone_repo "$work_dir" "pre-flight-minimal"
+
+  # Generate graph (needed for target resolution) + pre-flight agent
+  cat > "$work_dir/.clarte.json" << 'CLARTE_CFG_EOF'
+{
+  "_version": 2,
+  "ides": ["claude"],
+  "projectPurpose": "",
+  "keyPatterns": "",
+  "gotchas": "",
+  "generateSnapshot": true,
+  "snapshotPaths": [],
+  "stackCorrections": "",
+  "generatePerPackage": true
+}
+CLARTE_CFG_EOF
+
+  echo "[pre-flight-minimal] Running clarte --yes to generate graph + agent..."
+  (cd "$work_dir" && node "$CLARTE_ROOT/dist/index.js" --yes 2>/dev/null) || true
+
+  # Strip everything except the 3 files pre-flight needs:
+  #   CLAUDE.md (stub with agent directive)
+  #   .claude/agents/clarte-pre-flight.md (agent definition)
+  #   .clarte/task-context.md (written by resolve script below)
+  rm -rf "$work_dir/.claude/rules" "$work_dir/.claude/skills" "$work_dir/.claude/settings.json" "$work_dir/.clarte/hooks" "$work_dir/.clarte/scripts"
+  echo "[pre-flight-minimal] Stripped rules, skills, hooks, settings. Keeping CLAUDE.md + agent only."
+
+  # Resolve targets and write task-context.md (same as full pre-flight)
+  local resolve_script="$work_dir/_resolve-targets.mts"
+  local task_context_out="$work_dir/.clarte/task-context.md"
+  mkdir -p "$work_dir/.clarte"
+  cat > "$resolve_script" << RESOLVE_EOF
+import { loadPersistedGraph } from "$CLARTE_ROOT/src/graph/persist.ts";
+import { resolveEditTargets, promptMentionsTargets } from "$CLARTE_ROOT/src/cli/resolve-targets.ts";
+import { writeFileSync } from "node:fs";
+
+const query = process.argv[2];
+const graph = await loadPersistedGraph("$work_dir");
+if (!graph) process.exit(0);
+
+const targets = resolveEditTargets(query, graph);
+if (targets.length === 0) process.exit(0);
+
+if (promptMentionsTargets(query, targets)) {
+  process.stderr.write("SKIP_PREFLIGHT\\n");
+  process.stdout.write(targets.join("\\n"));
+  process.exit(0);
+}
+
+const lines: string[] = [
+  "# Edit targets (clarte)",
+  "",
+  "Based on dependency graph analysis, these files are most likely to need editing.",
+  "For each file, key symbols defined inside are listed so you can navigate directly",
+  "to the right function without a broad search.",
+  "",
+];
+for (const fp of targets) {
+  lines.push(\`## \${fp}\`);
+  const symbols = graph.files[fp]?.symbolNames ?? [];
+  if (symbols.length > 0) {
+    const top = symbols.slice(0, 8).join(", ");
+    lines.push(\`Key symbols: \${top}\`);
+  }
+  lines.push("");
+}
+writeFileSync(process.argv[3], lines.join("\\n"));
+process.stdout.write(targets.join("\\n"));
+RESOLVE_EOF
+
+  local targets resolve_stderr
+  resolve_stderr=$(mktemp)
+  targets=$(npx tsx "$resolve_script" "$ISSUE_TEXT" "$task_context_out" 2>"$resolve_stderr") || true
+  local skip_preflight=0
+  if grep -q "SKIP_PREFLIGHT" "$resolve_stderr" 2>/dev/null; then
+    skip_preflight=1
+    echo "[pre-flight-minimal] Prompt already mentions target files, skipping pre-flight agent."
+    # --allowedTools is ignored by --dangerously-skip-permissions, so remove the agent entirely
+    rm -f "$work_dir/.claude/agents/clarte-pre-flight.md"
+    rm -f "$task_context_out"
+    sed -i '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
+  fi
+  rm -f "$resolve_script" "$resolve_stderr"
+
+  if [ -n "$targets" ]; then
+    echo "[pre-flight-minimal] Targets resolved:"
+    echo "$targets" | sed 's/^/  - /'
+  fi
+
+  local allowed="$ALLOWED_TOOLS"
+  [ "$skip_preflight" = "0" ] && allowed="$ALLOWED_TOOLS,Agent"
+
+  for i in $(seq 1 "$RUNS"); do
+    local result_file="$RESULTS_DIR/pre-flight-minimal-${i}.json"
+    echo "[pre-flight-minimal] Run $i/$RUNS (budget \$$MAX_BUDGET)..."
+    # Reset repo between runs so each starts from the same state
+    (cd "$work_dir" && git checkout --quiet . 2>/dev/null) || true
+    (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
+      --output-format json \
+      --model "${MODEL:-sonnet}" \
+      --max-budget-usd "$MAX_BUDGET" \
+      --allowedTools "$allowed" \
+      --dangerously-skip-permissions \
+      > "$result_file" 2>/dev/null) || true
+    echo "[pre-flight-minimal] Run $i done."
+    collect_session_log "pre-flight-minimal" "$work_dir" "$result_file"
+  done
 }
 
 # ── Main ────────────────────────────────────────────────────────────
@@ -917,6 +1073,7 @@ case "$CONDITION" in
   direct-3)   run_direct_variant "direct-3" "$DIRECT_3_WORDING"; print_results ;;
   edit-targets) run_edit_targets; print_results ;;
   pre-flight) run_pre_flight; print_results ;;
+  pre-flight-minimal) run_pre_flight_minimal; print_results ;;
   parallel)
     for i in $(seq 1 "$RUNS"); do
       echo ""
@@ -1104,128 +1261,6 @@ case "$CONDITION" in
     done
     echo ""
     ;;
-  ab)
-    AB_CONDITIONS="placebo clarte"
-
-    # Auto-detect starting run number from existing results
-    START_RUN=1
-    while [ -f "$RESULTS_DIR/placebo-${START_RUN}.json" ] && [ -s "$RESULTS_DIR/placebo-${START_RUN}.json" ]; do
-      START_RUN=$((START_RUN + 1))
-    done
-    TOTAL_RUNS=$((START_RUN + RUNS - 1))
-    if [ "$START_RUN" -gt 1 ]; then
-      echo "Found existing results up to run $((START_RUN - 1)), starting at run $START_RUN"
-    fi
-
-    for i in $(seq "$START_RUN" "$TOTAL_RUNS"); do
-      echo ""
-      echo "════════════════════ Run $i of $RUNS ════════════════════"
-      RUN_BENCH="$BENCH_DIR/run-$i"
-      mkdir -p "$RUN_BENCH"
-
-      run_ab_single() {
-        local name="$1"
-        local work_dir="$RUN_BENCH/$name"
-        clone_repo "$work_dir" "$name"
-
-        case "$name" in
-          placebo)
-            echo "$PLACEBO_TEXT" > "$work_dir/CLAUDE.md"
-            ;;
-          clarte)
-            # Pre-seed config targeting Claude Code
-            cat > "$work_dir/.clarte.json" << 'CLARTE_CFG_EOF'
-{
-  "_version": 2,
-  "ides": ["claude"],
-  "projectPurpose": "",
-  "keyPatterns": "",
-  "gotchas": "",
-  "generateSnapshot": true,
-  "snapshotPaths": [],
-  "stackCorrections": "",
-  "generatePerPackage": true
-}
-CLARTE_CFG_EOF
-            echo "[clarte] Running clarte --yes (budgeted output + hooks)..."
-            (cd "$work_dir" && node "$CLARTE_ROOT/dist/index.js" --yes 2>/dev/null) || true
-            ;;
-        esac
-
-        local result_file="$RESULTS_DIR/${name}-${i}.json"
-        echo "[$name] Running claude -p (budget \$$MAX_BUDGET)..."
-        (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
-          --output-format json \
-          --model "${MODEL:-sonnet}" \
-          --max-budget-usd "$MAX_BUDGET" \
-          --allowedTools "$ALLOWED_TOOLS" \
-          --dangerously-skip-permissions \
-          > "$result_file" 2>/dev/null) || true
-        echo "[$name] Run $i done."
-      }
-
-      for cond in $AB_CONDITIONS; do
-        run_ab_single "$cond" &
-      done
-      wait
-
-      rm -rf "$RUN_BENCH"
-    done
-
-    # Print per-run results (scan all existing result files)
-    echo ""
-    echo "═══════════════════════════════════════════════════════════════"
-    echo "  A/B RESULTS"
-    echo "  Repo: $REPO @ ${COMMIT:0:8}"
-    echo "  Issue: $ISSUE_TAG"
-    echo "  Model: ${MODEL:-sonnet}"
-    if [ "${OPAQUE:-}" = "1" ]; then echo "  Prompt: opaque"; else echo "  Prompt: detailed"; fi
-    echo "═══════════════════════════════════════════════════════════════"
-    echo ""
-    printf "%-10s | %4s | %6s | %8s\n" "Condition" "Run" "Turns" "Cost"
-    printf "%-10s-|-%4s-|-%6s-|-%8s\n" "----------" "----" "------" "--------"
-
-    for name in $AB_CONDITIONS; do
-      j=1
-      while [ -f "$RESULTS_DIR/${name}-${j}.json" ]; do
-        file="$RESULTS_DIR/${name}-${j}.json"
-        if [ -s "$file" ]; then
-          IFS='|' read -r turns cw cr output cost <<< "$(extract_metrics "$file")"
-          printf "%-10s | %4s | %6s | \$%s\n" "$name" "$j" "$turns" "$cost"
-        fi
-        j=$((j + 1))
-      done
-    done
-
-    # Print averages
-    echo ""
-    printf "%-10s | %10s | %10s\n" "Condition" "Avg Turns" "Avg Cost"
-    printf "%-10s-|-%10s-|-%10s\n" "----------" "----------" "----------"
-    for name in $AB_CONDITIONS; do
-      node --eval "
-        const fs = require('fs');
-        const path = require('path');
-        let turns = [], costs = [];
-        for (let j = 1; ; j++) {
-          const f = '$RESULTS_DIR/${name}-' + j + '.json';
-          if (!fs.existsSync(f)) break;
-          try {
-            const d = JSON.parse(fs.readFileSync(f, 'utf8'));
-            if (d.num_turns) turns.push(d.num_turns);
-            if (d.total_cost_usd) costs.push(d.total_cost_usd);
-          } catch {}
-        }
-        if (turns.length === 0) { console.log('$name'.padEnd(10) + ' |        N/A |        N/A'); }
-        else {
-          const n = turns.length;
-          const at = (turns.reduce((a,b)=>a+b,0)/n).toFixed(1);
-          const ac = (costs.reduce((a,b)=>a+b,0)/n).toFixed(2);
-          console.log('$name'.padEnd(10) + ' | ' + (at+' (n='+n+')').padStart(10) + ' | ' + ('\$'+ac).padStart(10));
-        }
-      " 2>/dev/null || true
-    done
-    echo ""
-    ;;
   r9)
     R9_CONDITIONS="placebo exp-E exp-D exp-F exp-C"
 
@@ -1399,7 +1434,8 @@ CLARTE_CFG_EOF
 
       echo "[kill-gate] $GATE_MSG"
 
-      if [ "$GATE_DECISION" = "KILL" ]; then
+      # Skip kill gate on run 1 (n=1 is too noisy to make decisions)
+      if [ "$GATE_DECISION" = "KILL" ] && [ "$i" -ge 2 ]; then
         echo ""
         echo "══════════════════════════════════════════════════════════════"
         echo "  KILL GATE TRIGGERED on run $i"
@@ -1505,6 +1541,25 @@ CLARTE_CFG_EOF
         case "$name" in
           placebo)
             echo "$PLACEBO_TEXT" > "$work_dir/CLAUDE.md"
+            # Filter ormconfig to SQLite-only (TypeORM tests hang on missing DB servers)
+            for ormcfg in "$work_dir/ormconfig.json" "$work_dir/ormconfig.sample.json"; do
+              if [ -f "$ormcfg" ]; then
+                node -e "
+                  const fs = require('fs');
+                  const cfg = JSON.parse(fs.readFileSync('$ormcfg', 'utf-8'));
+                  const zeroConfig = new Set(['sqlite', 'better-sqlite3', 'sqljs']);
+                  if (Array.isArray(cfg)) {
+                    const filtered = cfg.filter(c => zeroConfig.has(c.type));
+                    if (filtered.length > 0 && filtered.length < cfg.length)
+                      fs.writeFileSync('$ormcfg', JSON.stringify(filtered, null, 2));
+                  }
+                " 2>/dev/null || true
+              fi
+            done
+            # Ensure ormconfig.json exists (TypeORM tests read it, agent may copy sample)
+            if [ ! -f "$work_dir/ormconfig.json" ] && [ -f "$work_dir/ormconfig.sample.json" ]; then
+              cp "$work_dir/ormconfig.sample.json" "$work_dir/ormconfig.json"
+            fi
             ;;
           pre-flight)
             cat > "$work_dir/.clarte.json" << 'CLARTE_CFG_EOF'
@@ -1551,14 +1606,21 @@ CLARTE_CFG_EOF
             mkdir -p "$work_dir/.clarte"
             cat > "$resolve_script" << RESOLVE_EOF
 import { loadPersistedGraph } from "$CLARTE_ROOT/src/graph/persist.ts";
-import { resolveEditTargets } from "$CLARTE_ROOT/src/cli/resolve-targets.ts";
+import { resolveEditTargets, promptMentionsTargets } from "$CLARTE_ROOT/src/cli/resolve-targets.ts";
 import { writeFileSync } from "node:fs";
 
+const query = process.argv[2];
 const graph = await loadPersistedGraph("$work_dir");
 if (!graph) process.exit(0);
 
-const targets = resolveEditTargets(process.argv[2], graph);
+const targets = resolveEditTargets(query, graph);
 if (targets.length === 0) process.exit(0);
+
+if (promptMentionsTargets(query, targets)) {
+  process.stderr.write("SKIP_PREFLIGHT\\n");
+  process.stdout.write(targets.join("\\n"));
+  process.exit(0);
+}
 
 const lines: string[] = [
   "# Edit targets (clarte)",
@@ -1577,13 +1639,22 @@ for (const fp of targets) {
   }
   lines.push("");
 }
-writeFileSync(process.argv[3], lines.join("\n"));
-process.stdout.write(targets.join("\n"));
+writeFileSync(process.argv[3], lines.join("\\n"));
+process.stdout.write(targets.join("\\n"));
 RESOLVE_EOF
 
-            local targets_out resolve_stderr
+            local targets_out resolve_stderr skip_preflight
             resolve_stderr=$(mktemp)
             targets_out=$(npx tsx "$resolve_script" "$ISSUE_TEXT" "$task_context_out" 2>"$resolve_stderr") || true
+            skip_preflight=0
+            if grep -q "SKIP_PREFLIGHT" "$resolve_stderr" 2>/dev/null; then
+              skip_preflight=1
+              echo "[$name] Prompt already mentions target files, skipping pre-flight agent."
+              # --allowedTools is ignored by --dangerously-skip-permissions, so remove the agent entirely
+              rm -f "$work_dir/.claude/agents/clarte-pre-flight.md"
+              rm -f "$task_context_out"
+              sed -i '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
+            fi
             rm -f "$resolve_script" "$resolve_stderr"
 
             if [ -n "$targets_out" ]; then
@@ -1595,8 +1666,8 @@ RESOLVE_EOF
 
         local result_file="$RESULTS_DIR/${name}-${i}.json"
         local allowed="$ALLOWED_TOOLS"
-        # Pre-flight needs Agent tool for the pre-flight subagent
-        [ "$name" = "pre-flight" ] && allowed="$ALLOWED_TOOLS,Agent"
+        # Pre-flight needs Agent tool for the pre-flight subagent (unless prompt self-localizes)
+        [ "$name" = "pre-flight" ] && [ "${skip_preflight:-0}" = "0" ] && allowed="$ALLOWED_TOOLS,Agent"
 
         echo "[$name] Running claude -p (budget \$$MAX_BUDGET)..."
         (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
@@ -1621,7 +1692,8 @@ RESOLVE_EOF
 
       echo "[kill-gate] $GATE_MSG"
 
-      if [ "$GATE_DECISION" = "KILL" ]; then
+      # Skip kill gate on run 1 (n=1 is too noisy to make decisions)
+      if [ "$GATE_DECISION" = "KILL" ] && [ "$i" -ge 2 ]; then
         echo ""
         echo "══════════════════════════════════════════════════════════════"
         echo "  KILL GATE TRIGGERED on run $i"
@@ -1698,14 +1770,385 @@ RESOLVE_EOF
     fi
     echo ""
     ;;
+  minimal-ab)
+    # A/B test isolating ONLY the pre-flight agent mechanism.
+    # Both arms: identical placebo context (minimal CLAUDE.md + placebo rules).
+    # Difference: "agent" arm adds pre-flight agent + task-context.md.
+    MA_CONDITIONS="minimal-baseline minimal-agent"
+
+    START_RUN=1
+    while [ -f "$RESULTS_DIR/minimal-baseline-${START_RUN}.json" ] && [ -s "$RESULTS_DIR/minimal-baseline-${START_RUN}.json" ]; do
+      START_RUN=$((START_RUN + 1))
+    done
+    TOTAL_RUNS=$((START_RUN + RUNS - 1))
+    if [ "$START_RUN" -gt 1 ]; then
+      echo "Found existing results up to run $((START_RUN - 1)), starting at run $START_RUN"
+    fi
+
+    for i in $(seq "$START_RUN" "$TOTAL_RUNS"); do
+      echo ""
+      echo "════════════════════ Run $i of $TOTAL_RUNS ════════════════════"
+      RUN_BENCH="$BENCH_DIR/run-$i"
+      mkdir -p "$RUN_BENCH"
+
+      run_minimal_single() {
+        local name="$1"
+        local work_dir="$RUN_BENCH/$name"
+        clone_repo "$work_dir" "$name"
+
+        # Both arms: generate graph (needed for target resolution), then strip context
+        cat > "$work_dir/.clarte.json" << 'CLARTE_CFG_EOF'
+{
+  "_version": 2,
+  "ides": ["claude"],
+  "projectPurpose": "",
+  "keyPatterns": "",
+  "gotchas": "",
+  "generateSnapshot": true,
+  "snapshotPaths": [],
+  "stackCorrections": "",
+  "generatePerPackage": true
+}
+CLARTE_CFG_EOF
+
+        echo "[$name] Running clarte --yes to generate graph..."
+        (cd "$work_dir" && node "$CLARTE_ROOT/dist/index.js" --yes 2>/dev/null) || true
+
+        # Strip everything clarte generated except CLAUDE.md + agent
+        rm -rf "$work_dir/.claude/rules" "$work_dir/.claude/skills" "$work_dir/.claude/settings.json" "$work_dir/.clarte/hooks" "$work_dir/.clarte/scripts"
+
+        case "$name" in
+          minimal-baseline)
+            # Remove pre-flight agent and CLAUDE.md stub (pure placebo)
+            rm -rf "$work_dir/.claude/agents"
+            echo "$PLACEBO_TEXT" > "$work_dir/CLAUDE.md"
+            ;;
+          minimal-agent)
+            # Keep pre-flight agent + CLAUDE.md stub, resolve targets
+            local resolve_script="$work_dir/_resolve-targets.mts"
+            local task_context_out="$work_dir/.clarte/task-context.md"
+            mkdir -p "$work_dir/.clarte"
+            cat > "$resolve_script" << RESOLVE_EOF
+import { loadPersistedGraph } from "$CLARTE_ROOT/src/graph/persist.ts";
+import { resolveEditTargets, promptMentionsTargets } from "$CLARTE_ROOT/src/cli/resolve-targets.ts";
+import { writeFileSync } from "node:fs";
+
+const query = process.argv[2];
+const graph = await loadPersistedGraph("$work_dir");
+if (!graph) process.exit(0);
+
+const targets = resolveEditTargets(query, graph);
+if (targets.length === 0) process.exit(0);
+
+if (promptMentionsTargets(query, targets)) {
+  process.stderr.write("SKIP_PREFLIGHT\\n");
+  process.stdout.write(targets.join("\\n"));
+  process.exit(0);
+}
+
+const lines: string[] = [
+  "# Edit targets (clarte)",
+  "",
+  "Based on dependency graph analysis, these files are most likely to need editing.",
+  "For each file, key symbols defined inside are listed so you can navigate directly",
+  "to the right function without a broad search.",
+  "",
+];
+for (const fp of targets) {
+  lines.push(\`## \${fp}\`);
+  const symbols = graph.files[fp]?.symbolNames ?? [];
+  if (symbols.length > 0) {
+    const top = symbols.slice(0, 8).join(", ");
+    lines.push(\`Key symbols: \${top}\`);
+  }
+  lines.push("");
+}
+writeFileSync(process.argv[3], lines.join("\\n"));
+process.stdout.write(targets.join("\\n"));
+RESOLVE_EOF
+
+            local targets_out resolve_stderr skip_preflight
+            resolve_stderr=$(mktemp)
+            targets_out=$(npx tsx "$resolve_script" "$ISSUE_TEXT" "$task_context_out" 2>"$resolve_stderr") || true
+            skip_preflight=0
+            if grep -q "SKIP_PREFLIGHT" "$resolve_stderr" 2>/dev/null; then
+              skip_preflight=1
+              echo "[$name] Prompt already mentions target files, skipping pre-flight agent."
+            fi
+            rm -f "$resolve_script" "$resolve_stderr"
+
+            if [ -n "$targets_out" ]; then
+              echo "[$name] Targets:"
+              echo "$targets_out" | sed 's/^/  - /'
+            fi
+
+            # If skipping pre-flight, remove the agent so it's identical to baseline
+            if [ "$skip_preflight" = "1" ]; then
+              rm -f "$work_dir/.claude/agents/clarte-pre-flight.md"
+              rm -f "$task_context_out"
+              echo "$PLACEBO_TEXT" > "$work_dir/CLAUDE.md"
+            fi
+            ;;
+        esac
+
+        local result_file="$RESULTS_DIR/${name}-${i}.json"
+        local allowed="$ALLOWED_TOOLS"
+        # Only add Agent tool for the agent arm when pre-flight is active
+        [ "$name" = "minimal-agent" ] && [ -f "$work_dir/.clarte/task-context.md" ] && allowed="$ALLOWED_TOOLS,Agent"
+
+        echo "[$name] Running claude -p (budget \$$MAX_BUDGET)..."
+        (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
+          --output-format json \
+          --model "${MODEL:-sonnet}" \
+          --max-budget-usd "$MAX_BUDGET" \
+          --allowedTools "$allowed" \
+          --dangerously-skip-permissions \
+          > "$result_file" 2>/dev/null) || true
+        echo "[$name] Run $i done."
+        collect_session_log "$name" "$work_dir" "$result_file"
+      }
+
+      for cond in $MA_CONDITIONS; do
+        run_minimal_single "$cond" &
+      done
+      wait
+
+      rm -rf "$RUN_BENCH"
+    done
+
+    # Print results
+    echo ""
+    echo "═══════════════════════════════════════════════════════════════"
+    echo "  MINIMAL A/B RESULTS ($TOTAL_RUNS runs)"
+    echo "  Repo: $REPO @ ${COMMIT:0:8}"
+    echo "  Issue: $ISSUE_TAG"
+    echo "  Model: ${MODEL:-sonnet}"
+    if [ "${OPAQUE:-}" = "1" ]; then echo "  Prompt: opaque"; else echo "  Prompt: detailed"; fi
+    echo "  Context: placebo (both arms)"
+    echo "  Difference: pre-flight agent + task-context.md"
+    echo "═══════════════════════════════════════════════════════════════"
+    echo ""
+    printf "%-18s | %4s | %6s | %8s\n" "Condition" "Run" "Turns" "Cost"
+    printf "%-18s-|-%4s-|-%6s-|-%8s\n" "------------------" "----" "------" "--------"
+
+    for name in $MA_CONDITIONS; do
+      j=1
+      while [ -f "$RESULTS_DIR/${name}-${j}.json" ]; do
+        file="$RESULTS_DIR/${name}-${j}.json"
+        if [ -s "$file" ]; then
+          IFS='|' read -r turns cw cr output cost <<< "$(extract_metrics "$file")"
+          printf "%-18s | %4s | %6s | \$%s\n" "$name" "$j" "$turns" "$cost"
+        fi
+        j=$((j + 1))
+      done
+    done
+
+    echo ""
+    printf "%-18s | %10s | %10s\n" "Condition" "Avg Turns" "Avg Cost"
+    printf "%-18s-|-%10s-|-%10s\n" "------------------" "----------" "----------"
+    for name in $MA_CONDITIONS; do
+      node --eval "
+        const fs = require('fs');
+        let turns = [], costs = [];
+        for (let j = 1; ; j++) {
+          const f = '$RESULTS_DIR/${name}-' + j + '.json';
+          if (!fs.existsSync(f)) break;
+          try {
+            const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+            if (d.num_turns) turns.push(d.num_turns);
+            if (d.total_cost_usd) costs.push(d.total_cost_usd);
+          } catch {}
+        }
+        if (turns.length === 0) { console.log('$name'.padEnd(18) + ' |        N/A |        N/A'); }
+        else {
+          const n = turns.length;
+          const at = (turns.reduce((a,b)=>a+b,0)/n).toFixed(1);
+          const ac = (costs.reduce((a,b)=>a+b,0)/n).toFixed(2);
+          console.log('$name'.padEnd(18) + ' | ' + (at+' (n='+n+')').padStart(10) + ' | ' + ('\$'+ac).padStart(10));
+        }
+      " 2>/dev/null || true
+    done
+    echo ""
+    ;;
   all)
     run_placebo
     run_direct
     print_results
     ;;
+  ab)
+    # Generic A/B test. Usage: AB="condA,condB" RUNS=3 ./scripts/real-world-bench.sh ab
+    # Interleaves runs, clones fresh per run, runs both arms in parallel.
+    IFS=',' read -r AB_A AB_B <<< "${AB:?AB env var required (e.g. AB=placebo,pre-flight)}"
+    AB_CONDITIONS="$AB_A $AB_B"
+
+    # Setup function for a single arm. Clones, configures, runs claude once.
+    ab_setup_and_run() {
+      local name="$1"
+      local run_num="$2"
+      local run_bench="$3"
+      local work_dir="$run_bench/$name"
+      local result_file="$RESULTS_DIR/${name}-${run_num}.json"
+
+      clone_repo "$work_dir" "$name"
+
+      case "$name" in
+        placebo)
+          echo "[$name] Writing placebo CLAUDE.md..."
+          echo "$PLACEBO_TEXT" > "$work_dir/CLAUDE.md"
+          ;;
+        direct)
+          echo "[$name] Writing behavioral CLAUDE.md..."
+          printf '%s\n\n%s\n' "$PLACEBO_TEXT" "$DIRECT_WORDING" > "$work_dir/CLAUDE.md"
+          ;;
+        direct-1|direct-2|direct-3)
+          local wording_var="DIRECT_${name##direct-}_WORDING"
+          # indirect reference: direct-1 -> DIRECT_1_WORDING, etc.
+          local wording="${!wording_var}"
+          echo "[$name] Writing behavioral CLAUDE.md..."
+          printf '%s\n\n%s\n' "$PLACEBO_TEXT" "$wording" > "$work_dir/CLAUDE.md"
+          ;;
+        clarte|pre-flight|pre-flight-minimal)
+          # All clarte-based conditions: generate graph + context
+          cat > "$work_dir/.clarte.json" << 'AB_CFG_EOF'
+{
+  "_version": 2,
+  "ides": ["claude"],
+  "projectPurpose": "",
+  "keyPatterns": "",
+  "gotchas": "",
+  "generateSnapshot": true,
+  "snapshotPaths": [],
+  "stackCorrections": "",
+  "generatePerPackage": true
+}
+AB_CFG_EOF
+          echo "[$name] Running clarte --yes..."
+          (cd "$work_dir" && node "$CLARTE_ROOT/dist/index.js" --yes 2>/dev/null) || true
+
+          # Strip check-tests.sh directive (can trigger heavy integration suites)
+          if [ -f "$work_dir/CLAUDE.md" ]; then
+            sed -i '/check-tests\.sh/d' "$work_dir/CLAUDE.md"
+          fi
+
+          # Filter ormconfig.json to SQLite-only (TypeORM)
+          if [ -f "$work_dir/ormconfig.json" ]; then
+            node -e "
+              const fs = require('fs');
+              const cfg = JSON.parse(fs.readFileSync('$work_dir/ormconfig.json', 'utf-8'));
+              const zeroConfig = new Set(['sqlite', 'better-sqlite3', 'sqljs']);
+              if (Array.isArray(cfg)) {
+                const filtered = cfg.filter(c => zeroConfig.has(c.type));
+                if (filtered.length > 0 && filtered.length < cfg.length)
+                  fs.writeFileSync('$work_dir/ormconfig.json', JSON.stringify(filtered, null, 2));
+              }
+            " 2>/dev/null || true
+          fi
+
+          if [ "$name" = "pre-flight-minimal" ]; then
+            rm -rf "$work_dir/.claude/rules" "$work_dir/.claude/skills" "$work_dir/.claude/settings.json" "$work_dir/.clarte/hooks" "$work_dir/.clarte/scripts"
+            echo "[$name] Stripped rules, skills, hooks, settings."
+          fi
+          ;;
+        *)
+          echo "[$name] Unknown condition for ab, using placebo setup."
+          echo "$PLACEBO_TEXT" > "$work_dir/CLAUDE.md"
+          ;;
+      esac
+
+      echo "[$name] Run $run_num (budget \$$MAX_BUDGET)..."
+      (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
+        --output-format json \
+        --model "${MODEL:-sonnet}" \
+        --max-budget-usd "$MAX_BUDGET" \
+        --allowedTools "$ALLOWED_TOOLS" \
+        --dangerously-skip-permissions \
+        > "$result_file" 2>/dev/null) || true
+      echo "[$name] Run $run_num done."
+      collect_session_log "$name" "$work_dir" "$result_file"
+    }
+
+    # Resume from existing results
+    START_RUN=1
+    while [ -f "$RESULTS_DIR/${AB_A}-${START_RUN}.json" ] && [ -s "$RESULTS_DIR/${AB_A}-${START_RUN}.json" ]; do
+      START_RUN=$((START_RUN + 1))
+    done
+    TOTAL_RUNS=$((START_RUN + RUNS - 1))
+    if [ "$START_RUN" -gt 1 ]; then
+      echo "Found existing results up to run $((START_RUN - 1)), starting at run $START_RUN"
+    fi
+
+    for i in $(seq "$START_RUN" "$TOTAL_RUNS"); do
+      echo ""
+      echo "════════════════════ Run $i of $TOTAL_RUNS ════════════════════"
+      RUN_BENCH="$BENCH_DIR/run-$i"
+      mkdir -p "$RUN_BENCH"
+
+      for cond in $AB_CONDITIONS; do
+        ab_setup_and_run "$cond" "$i" "$RUN_BENCH" &
+      done
+      wait
+
+      rm -rf "$RUN_BENCH"
+    done
+
+    # Print results
+    echo ""
+    echo "═══════════════════════════════════════════════════════════════"
+    echo "  A/B RESULTS: $AB_A vs $AB_B ($TOTAL_RUNS runs)"
+    echo "  Repo: $REPO @ ${COMMIT:0:8}"
+    echo "  Issue: $ISSUE_TAG"
+    echo "  Model: ${MODEL:-sonnet}"
+    if [ "${OPAQUE:-}" = "1" ]; then echo "  Prompt: opaque"; else echo "  Prompt: detailed"; fi
+    echo "═══════════════════════════════════════════════════════════════"
+    echo ""
+    printf "%-20s | %4s | %6s | %8s\n" "Condition" "Run" "Turns" "Cost"
+    printf "%-20s-|-%4s-|-%6s-|-%8s\n" "--------------------" "----" "------" "--------"
+
+    for name in $AB_CONDITIONS; do
+      j=1
+      while [ -f "$RESULTS_DIR/${name}-${j}.json" ]; do
+        file="$RESULTS_DIR/${name}-${j}.json"
+        if [ -s "$file" ]; then
+          IFS='|' read -r turns cw cr output cost <<< "$(extract_metrics "$file")"
+          printf "%-20s | %4s | %6s | \$%s\n" "$name" "$j" "$turns" "$cost"
+        fi
+        j=$((j + 1))
+      done
+    done
+
+    echo ""
+    printf "%-20s | %10s | %10s\n" "Condition" "Avg Turns" "Avg Cost"
+    printf "%-20s-|-%10s-|-%10s\n" "--------------------" "----------" "----------"
+    for name in $AB_CONDITIONS; do
+      # Use extract_metrics (session JSONL turns) for consistency with per-run table
+      local sum_turns=0 sum_cost=0 count=0
+      j=1
+      while [ -f "$RESULTS_DIR/${name}-${j}.json" ]; do
+        file="$RESULTS_DIR/${name}-${j}.json"
+        if [ -s "$file" ]; then
+          IFS='|' read -r t cw cr output c <<< "$(extract_metrics "$file")"
+          if [ "$t" != "N/A" ] && [ "$c" != "N/A" ]; then
+            sum_turns=$((sum_turns + t))
+            sum_cost=$(node -e "console.log($sum_cost + $c)" 2>/dev/null)
+            count=$((count + 1))
+          fi
+        fi
+        j=$((j + 1))
+      done
+      if [ "$count" -gt 0 ]; then
+        local at ac
+        at=$(node -e "console.log(($sum_turns/$count).toFixed(1))" 2>/dev/null)
+        ac=$(node -e "console.log(($sum_cost/$count).toFixed(2))" 2>/dev/null)
+        printf "%-20s | %10s | %10s\n" "$name" "$at (n=$count)" "\$$ac"
+      else
+        printf "%-20s | %10s | %10s\n" "$name" "N/A" "N/A"
+      fi
+    done
+    echo ""
+    ;;
   *)
     echo "Unknown condition: $CONDITION"
-    echo "Usage: TARGET=hono|directus $0 [placebo|clarte|pointer|direct|direct-1|direct-2|direct-3|edit-targets|pre-flight|pre-flight-ab|parallel|r7|r9|fail-fast-ab|all]"
+    echo "Usage: TARGET=hono|directus $0 [placebo|clarte|pointer|direct|direct-1|direct-2|direct-3|edit-targets|pre-flight|pre-flight-minimal|pre-flight-ab|minimal-ab|ab|parallel|r7|r9|fail-fast-ab|all]"
     exit 1
     ;;
 esac
