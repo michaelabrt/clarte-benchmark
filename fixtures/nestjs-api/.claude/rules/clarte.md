@@ -257,4 +257,4 @@ npm run test
 
 After significant changes, use `/check` to verify no architectural regressions.
 
-<!-- clarte: generated 2026-03-03T18:00:18Z. Run npx clarte to regenerate. -->
+<!-- clarte: generated 2026-03-03T18:27:47Z. Run npx clarte to regenerate. -->

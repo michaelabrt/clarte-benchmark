@@ -1,7 +1,20 @@
 {
-  "project": "medium-ts-api",
+  "_version": 2,
+  "ides": [
+    "claude"
+  ],
+  "projectPurpose": "",
+  "keyPatterns": "",
+  "gotchas": "",
+  "generateSnapshot": true,
+  "snapshotPaths": [],
+  "stackCorrections": "",
+  "generatePerPackage": false,
+  "snapshotHash": "1bd5ef41671a2971",
+  "snapshotGeneratedAt": 1772608090814,
   "language": "typescript",
-  "testFramework": "vitest",
-  "testCommand": "npx vitest run",
-  "typecheckCommand": "npx tsc --noEmit"
+  "delivery": {
+    "scopedRules": true,
+    "onDemandSkills": true
+  }
 }
