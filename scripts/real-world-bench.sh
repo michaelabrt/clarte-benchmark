@@ -5,6 +5,16 @@ set -euo pipefail
 export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
 [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
 
+# ── OS-portable sed -i ───────────────────────────────────────────
+# macOS sed requires `sed -i ''`, GNU sed requires `sed -i`.
+sedi() {
+  if [[ "$OSTYPE" == darwin* ]]; then
+    sed -i '' "$@"
+  else
+    sed -i "$@"
+  fi
+}
+
 # ── Real-World Benchmark ────────────────────────────────────────────
 # A/B comparison of clarte conditions on a real repo + real issue.
 #
@@ -38,7 +48,7 @@ case "$TARGET" in
     COMMIT="e0f8dd83fb8b84b1a28dee087c50693263fefde6"
     ISSUE_TAG="#4119 (JWK alg fallback)"
     INSTALL_CMD="npm install --silent"
-    MAX_BUDGET="3.00"
+    MAX_BUDGET="${MAX_BUDGET:-3.00}"
 
     PLACEBO_TEXT="# hono
 A TypeScript web framework. Tests use vitest."
@@ -60,7 +70,7 @@ explicitly specify it. Fix the bug and add tests."
     COMMIT="97b11eebfe6b7aa360c87034967dd31c15132f1c"
     ISSUE_TAG="#26596 (field selection >20 fields)"
     INSTALL_CMD="pnpm install --frozen-lockfile --config.engine-strict=false"
-    MAX_BUDGET="5.00"
+    MAX_BUDGET="${MAX_BUDGET:-5.00}"
 
     PLACEBO_TEXT="# directus
 A TypeScript data platform with REST and GraphQL APIs. Monorepo with pnpm workspaces. Tests use vitest."
@@ -83,7 +93,7 @@ collections are affected. Fix the bug and add tests."
     COMMIT="ae0517b364cb79b21c386a89588dc3bd34e42395"
     ISSUE_TAG="#13910 (WebSocket shutdown hang)"
     INSTALL_CMD="npm ci --legacy-peer-deps"
-    MAX_BUDGET="5.00"
+    MAX_BUDGET="${MAX_BUDGET:-5.00}"
 
     PLACEBO_TEXT="# nest
 A TypeScript server framework. Tests use mocha. Monorepo with packages/ directory."
@@ -134,7 +144,7 @@ the bug and add tests."
     COMMIT="f7d272abe1644e50ab5fe9cb53f5965c35d77226"
     ISSUE_TAG="#4582 (JSX context lost after await)"
     INSTALL_CMD="npm install --silent"
-    MAX_BUDGET="3.00"
+    MAX_BUDGET="${MAX_BUDGET:-3.00}"
 
     PLACEBO_TEXT="# hono
 A TypeScript web framework. Tests use vitest."
@@ -156,7 +166,7 @@ of await + html in an async component triggers the error. Fix the bug and add te
     COMMIT="5ca5c3e9764486b31ad7db4c0c19b2c926753ae3"
     ISSUE_TAG="#4440 (URL fragments in getPath)"
     INSTALL_CMD="npm install --silent"
-    MAX_BUDGET="3.00"
+    MAX_BUDGET="${MAX_BUDGET:-3.00}"
 
     PLACEBO_TEXT="# hono
 A TypeScript web framework. Tests use vitest."
@@ -179,7 +189,7 @@ add tests."
     COMMIT="df97e5f49771a2a219770515859b9cc1d80abab0"
     ISSUE_TAG="#4753 (prototype pollution in form validator)"
     INSTALL_CMD="npm install --silent"
-    MAX_BUDGET="3.00"
+    MAX_BUDGET="${MAX_BUDGET:-3.00}"
 
     PLACEBO_TEXT="# hono
 A TypeScript web framework. Tests use vitest."
@@ -246,7 +256,7 @@ clone_repo() {
   (cd "$target_dir" && git checkout --quiet "$COMMIT")
   # Relax engine constraints if present (e.g. Directus requires Node 22)
   if [ -f "$target_dir/.npmrc" ]; then
-    sed -i 's/engine-strict=true/engine-strict=false/' "$target_dir/.npmrc"
+    sedi 's/engine-strict=true/engine-strict=false/' "$target_dir/.npmrc"
   fi
   echo "[$2] Installing deps..."
   (cd "$target_dir" && $INSTALL_CMD 2>/dev/null) || true
@@ -294,14 +304,12 @@ collect_session_log() {
     return
   fi
 
-  # Compute Claude project dir: absolute path with / replaced by -
-  local abs_work_dir
-  abs_work_dir=$(cd "$work_dir" 2>/dev/null && pwd || echo "$work_dir")
-  local project_dir_name
-  project_dir_name=$(echo "$abs_work_dir" | sed 's|/|-|g')
-  local log_src="$HOME/.claude/projects/${project_dir_name}/${session_id}.jsonl"
+  # Find the session JSONL in Claude's project dirs. Claude may resolve symlinks
+  # differently across OSes (/tmp vs /private/tmp), so search by session ID.
+  local log_src
+  log_src=$(find "$HOME/.claude/projects" -name "${session_id}.jsonl" -maxdepth 2 2>/dev/null | head -1)
 
-  if [ -f "$log_src" ]; then
+  if [ -n "$log_src" ]; then
     local log_dst="$RESULTS_DIR/${name}-session.jsonl"
     # For numbered runs, use the result file name pattern
     if [[ "$result_file" =~ -([0-9]+)\.json$ ]]; then
@@ -829,10 +837,32 @@ CLARTE_CFG_EOF
   echo "[pre-flight] Running clarte --yes to generate graph + hooks..."
   (cd "$work_dir" && node "$CLARTE_ROOT/dist/index.js" --yes 2>/dev/null) || true
 
+  # Simulate UserPromptSubmit hook: claude -p doesn't fire it, so on-prompt.mjs
+  # never runs. Invoke manually to generate task-context.md and copy the agent.
+  if [ -f "$work_dir/.clarte/hooks/on-prompt.mjs" ]; then
+    echo "[pre-flight] Running on-prompt.mjs to resolve edit targets..."
+    printf '{"prompt":"%s"}' "$(echo "$ISSUE_TEXT" | sed 's/"/\\"/g')" \
+      | (cd "$work_dir" && node .clarte/hooks/on-prompt.mjs 2>/dev/null) || true
+    if [ -f "$work_dir/.clarte/task-context.md" ]; then
+      echo "[pre-flight] Edit targets resolved."
+    else
+      echo "[pre-flight] No edit targets resolved."
+    fi
+  fi
+
+  # Inject pre-flight agent directive if clarte no longer generates it
+  if [ -f "$work_dir/CLAUDE.md" ] && ! grep -q 'call Agent.*clarte-pre-flight' "$work_dir/CLAUDE.md" 2>/dev/null; then
+    local pf_directive='First action on every coding task: call Agent(subagent_type="clarte-pre-flight", prompt="<your full task>"). It reads the relevant files and returns exact edit instructions. Apply them directly - do not read files yourself before or after. Skip this step if `.clarte/task-context.md` does not exist.'
+    sedi "1a\\
+\\
+${pf_directive}" "$work_dir/CLAUDE.md"
+    echo "[pre-flight] Injected pre-flight agent directive into CLAUDE.md."
+  fi
+
   # Strip check-tests.sh directive from generated CLAUDE.md - it runs `pnpm test`
   # which triggers the full integration suite on TypeORM (DB connections, hangs).
   if [ -f "$work_dir/CLAUDE.md" ]; then
-    sed -i '/check-tests\.sh/d' "$work_dir/CLAUDE.md"
+    sedi '/check-tests\.sh/d' "$work_dir/CLAUDE.md"
     echo "[pre-flight] Stripped check-tests.sh directive from CLAUDE.md."
   fi
 
@@ -914,7 +944,7 @@ RESOLVE_EOF
     rm -f "$work_dir/.claude/agents/clarte-pre-flight.md"
     rm -f "$task_context_out"
     # Strip agent directive from CLAUDE.md, keep the rest
-    sed -i '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
+    sedi '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
   fi
   rm -f "$resolve_script" "$resolve_stderr"
 
@@ -1030,7 +1060,7 @@ RESOLVE_EOF
     # --allowedTools is ignored by --dangerously-skip-permissions, so remove the agent entirely
     rm -f "$work_dir/.claude/agents/clarte-pre-flight.md"
     rm -f "$task_context_out"
-    sed -i '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
+    sedi '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
   fi
   rm -f "$resolve_script" "$resolve_stderr"
 
@@ -1582,7 +1612,7 @@ CLARTE_CFG_EOF
             # Strip check-tests.sh for targets with problematic test suites
             case "$TARGET" in
               typeorm)
-                [ -f "$work_dir/CLAUDE.md" ] && sed -i '/check-tests\.sh/d' "$work_dir/CLAUDE.md"
+                [ -f "$work_dir/CLAUDE.md" ] && sedi '/check-tests\.sh/d' "$work_dir/CLAUDE.md"
                 # Filter ormconfig.json to SQLite-only entries
                 if [ -f "$work_dir/ormconfig.json" ]; then
                   node -e "
@@ -1653,7 +1683,7 @@ RESOLVE_EOF
               # --allowedTools is ignored by --dangerously-skip-permissions, so remove the agent entirely
               rm -f "$work_dir/.claude/agents/clarte-pre-flight.md"
               rm -f "$task_context_out"
-              sed -i '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
+              sedi '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
             fi
             rm -f "$resolve_script" "$resolve_stderr"
 
@@ -2025,9 +2055,34 @@ AB_CFG_EOF
           echo "[$name] Running clarte --yes..."
           (cd "$work_dir" && node "$CLARTE_ROOT/dist/index.js" --yes 2>/dev/null) || true
 
+          # Simulate UserPromptSubmit hook for pre-flight: claude -p doesn't
+          # fire UserPromptSubmit, so on-prompt.mjs never runs. Invoke it manually
+          # to generate task-context.md and copy the agent definition.
+          if [ "$name" = "pre-flight" ] && [ -f "$work_dir/.clarte/hooks/on-prompt.mjs" ]; then
+            echo "[$name] Running on-prompt.mjs to resolve edit targets..."
+            printf '{"prompt":"%s"}' "$(echo "$ISSUE_TEXT" | sed 's/"/\\"/g')" \
+              | (cd "$work_dir" && node .clarte/hooks/on-prompt.mjs 2>/dev/null) || true
+            if [ -f "$work_dir/.clarte/task-context.md" ]; then
+              echo "[$name] Edit targets resolved."
+            else
+              echo "[$name] No edit targets resolved (prompt may be too specific)."
+            fi
+          fi
+
+          # Inject pre-flight agent directive if clarte no longer generates it
+          if [ "$name" = "pre-flight" ] && [ -f "$work_dir/.clarte/task-context.md" ]; then
+            if ! grep -q 'call Agent.*clarte-pre-flight' "$work_dir/CLAUDE.md" 2>/dev/null; then
+              local pf_directive='First action on every coding task: call Agent(subagent_type="clarte-pre-flight", prompt="<your full task>"). It reads the relevant files and returns exact edit instructions. Apply them directly - do not read files yourself before or after. Skip this step if `.clarte/task-context.md` does not exist.'
+              sedi "1a\\
+\\
+${pf_directive}" "$work_dir/CLAUDE.md"
+              echo "[$name] Injected pre-flight agent directive into CLAUDE.md."
+            fi
+          fi
+
           # Strip check-tests.sh directive (can trigger heavy integration suites)
           if [ -f "$work_dir/CLAUDE.md" ]; then
-            sed -i '/check-tests\.sh/d' "$work_dir/CLAUDE.md"
+            sedi '/check-tests\.sh/d' "$work_dir/CLAUDE.md"
           fi
 
           # Filter ormconfig.json to SQLite-only (TypeORM)
@@ -2055,12 +2110,29 @@ AB_CFG_EOF
           ;;
       esac
 
+      # Enable Agent tool for clarte-based conditions that use pre-flight subagent.
+      # If task-context.md is missing, strip the agent directive to avoid the model
+      # retrying a disallowed tool call indefinitely.
+      local allowed="$ALLOWED_TOOLS"
+      case "$name" in
+        pre-flight)
+          if [ -f "$work_dir/.clarte/task-context.md" ]; then
+            allowed="$ALLOWED_TOOLS,Agent"
+          else
+            sedi '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
+          fi
+          ;;
+        clarte)
+          sedi '/call Agent.*clarte-pre-flight/d' "$work_dir/CLAUDE.md"
+          ;;
+      esac
+
       echo "[$name] Run $run_num (budget \$$MAX_BUDGET)..."
       (cd "$work_dir" && env -u CLAUDECODE claude -p "$ISSUE_TEXT" \
         --output-format json \
         --model "${MODEL:-sonnet}" \
         --max-budget-usd "$MAX_BUDGET" \
-        --allowedTools "$ALLOWED_TOOLS" \
+        --allowedTools "$allowed" \
         --dangerously-skip-permissions \
         > "$result_file" 2>/dev/null) || true
       echo "[$name] Run $run_num done."
@@ -2121,7 +2193,7 @@ AB_CFG_EOF
     printf "%-20s-|-%10s-|-%10s\n" "--------------------" "----------" "----------"
     for name in $AB_CONDITIONS; do
       # Use extract_metrics (session JSONL turns) for consistency with per-run table
-      local sum_turns=0 sum_cost=0 count=0
+      sum_turns=0; sum_cost=0; count=0
       j=1
       while [ -f "$RESULTS_DIR/${name}-${j}.json" ]; do
         file="$RESULTS_DIR/${name}-${j}.json"
@@ -2136,7 +2208,6 @@ AB_CFG_EOF
         j=$((j + 1))
       done
       if [ "$count" -gt 0 ]; then
-        local at ac
         at=$(node -e "console.log(($sum_turns/$count).toFixed(1))" 2>/dev/null)
         ac=$(node -e "console.log(($sum_cost/$count).toFixed(2))" 2>/dev/null)
         printf "%-20s | %10s | %10s\n" "$name" "$at (n=$count)" "\$$ac"
