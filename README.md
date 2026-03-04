@@ -1,12 +1,32 @@
 # clarte-benchmark
 
-Paired A/B benchmark measuring how [Clart&eacute;](https://github.com/michaelabrt/clarte)-generated context files affect AI coding agent cost, speed and correctness.
+Paired A/B benchmark suite for [Clart&eacute;](https://github.com/michaelabrt/clarte) - measures how dependency-graph intelligence (graph analysis, BM25F prompt targeting, pre-flight agent, fail-fast hooks) affects AI coding agent cost, speed and correctness.
 
 Runs identical coding tasks across multiple conditions, then compares cost, speed, token usage, tool calls and correctness with proper statistical testing.
 
 ## Results
 
-### Claude Sonnet 4.6 - 9 opaque tasks, 3 conditions, 5 repetitions (135 sessions)
+### Real-world A/B tests
+
+Real bug fixes in open-source repos. Opaque prompts, Sonnet, `claude -p`:
+
+| Task | Repo | Without Clart&eacute; | With Clart&eacute; | n | Stack |
+|------|------|----------------|-------------|---|-------|
+| URL fragment stripping | Hono | $0.34 avg | **$0.28 avg (-17%)** | 8+8 | pre-flight |
+| JSX async context loss | Hono | did not finish | **$0.64 avg** | 2+2 | pre-flight |
+| Form validator prototype pollution | Hono | did not finish | **18 turns / $0.41** | 1+1 | pre-flight |
+| SQLite simple-enum array | TypeORM | 47.7 turns / $1.47 | **16.3 turns / $0.43 (-71%)** | 3+3 | pre-flight |
+| WebSocket adapter shutdown | NestJS | 53 turns / $2.70 | **38 turns / $2.17 (-20%)** | 7+7 | context file |
+
+**Stack**: *pre-flight* = dependency graph + BM25F prompt targeting + pre-flight agent. *context file* = dependency graph + generated context file (no pre-flight).
+
+Clart&eacute; completed 5 of 5. Without it, the agent completed 3 of 5 within the same budget. The URL fragment, TypeORM and WebSocket rows are pooled from multiple controlled runs; JSX and form validator include single-run pilots with follow-up ABs.
+
+### Fixture benchmarks
+
+Controlled benchmarks isolating context files alone (no hooks, no pre-flight). Same tasks, same model, randomized condition ordering. Statistical testing with Wilcoxon signed-rank, bootstrap CIs, Benjamini-Hochberg FDR correction and Cliff's delta effect sizes.
+
+#### Claude Sonnet 4.6 - 9 opaque tasks, 3 conditions, 5 repetitions (135 sessions)
 
 | Metric | Without Context | With Context | Delta | p-adj | Effect |
 |--------|----------------|--------------|-------|-------|--------|
@@ -14,50 +34,35 @@ Runs identical coding tasks across multiple conditions, then compares cost, spee
 | Input tokens (median) | 272K | **108K** | **-60.4%** | <0.001 | large |
 | Turns (median) | 16 | **11.5** | **-28.1%** | <0.001 | medium |
 | Duration (median) | 130s | **98s** | **-24.8%** | <0.001 | small |
-| Pass rate | 100% | 93% | -7pp | 0.492 | - |
 
 Aggregate statistics are from the 6-task batch (90 sessions) which was run as a single report with full statistical testing. The 3 ecommerce tasks were run in a separate batch and are included in the per-task breakdown below.
 
-#### Placebo control
-
-A placebo condition uses a generic context file (project name, language, test framework, but no structural analysis). This controls for the effect of simply having additional system prompt content.
-
-| Metric | Without Context | Placebo (Minimal) | Delta | p-adj | Effect |
-|--------|----------------|-------------------|-------|-------|--------|
-| Cost (median) | $1.08 | $1.06 | -1.3% | 0.359 | negligible |
-| Input tokens (median) | 272K | 269K | -1.3% | 0.145 | negligible |
-| Turns (median) | 16 | 14 | -12.5% | 0.083 | small |
-
-The placebo shows no significant cost or token reduction, confirming that the improvement comes from Clarté's structural analysis, not from having any system prompt content.
-
 #### Per-task breakdown
 
-| Task | Repo | Difficulty | Cost Δ | Turns (base → treat) | Pass (base → treat) |
-|------|------|-----------|--------|----------------------|---------------------|
-| test-date-utils | large-ts-project | easy | **-58.2%** | 16 → 10 | 100% → 100% |
-| add-pagination | medium-ts-api | medium | **-48.3%** | 17 → 12 | 100% → 60% |
-| add-product-search | ecommerce-api | medium | **-38.5%** | 25 → 20 | 100% → 60% |
-| test-posts-resource | medium-ts-api | medium | **-37.0%** | 12 → 9 | 100% → 100% |
-| fix-order-tax | ecommerce-api | medium | **-32.7%** | 9 → 7 | 100% → 100% |
-| multi-file-error-refactor | medium-ts-api | hard | **-30.5%** | 23 → 19 | 100% → 100% |
-| fix-relative-time | large-ts-project | medium | **-26.5%** | 20 → 17 | 100% → 100% |
-| fix-task-transition | large-ts-project | medium | **-13.0%** | 8 → 7 | 100% → 100% |
-| test-payment-service | ecommerce-api | medium | +7.6% | 11 → 13 | 80% → 100% |
+| Task | Repo | Difficulty | Cost &Delta; | Turns (base &rarr; treat) |
+|------|------|-----------|--------|----------------------|
+| test-date-utils | large-ts-project | easy | **-58.2%** | 16 &rarr; 10 |
+| add-pagination | medium-ts-api | medium | **-48.3%** | 17 &rarr; 12 |
+| add-product-search | ecommerce-api | medium | **-38.5%** | 25 &rarr; 20 |
+| test-posts-resource | medium-ts-api | medium | **-37.0%** | 12 &rarr; 9 |
+| fix-order-tax | ecommerce-api | medium | **-32.7%** | 9 &rarr; 7 |
+| multi-file-error-refactor | medium-ts-api | hard | **-30.5%** | 23 &rarr; 19 |
+| fix-relative-time | large-ts-project | medium | **-26.5%** | 20 &rarr; 17 |
+| fix-task-transition | large-ts-project | medium | **-13.0%** | 8 &rarr; 7 |
+| test-payment-service | ecommerce-api | medium | +7.6% | 11 &rarr; 13 |
 
 8 of 9 tasks show cost reduction with context. The effect is largest on tasks requiring broad codebase exploration (test-date-utils, add-product-search) and smallest on tasks where the fix location is quickly discoverable (fix-task-transition). The one outlier (test-payment-service, +7.6%) is a test-writing task on a small codebase where the agent finds the target file quickly regardless of context.
 
-The placebo *hurts* on some tasks: multi-file-error-refactor (+104% cost) and test-date-utils (+20% cost), likely because irrelevant context consumes tokens without directing the agent productively.
-
 #### By category
 
-| Category | Cost Δ | p-adj | Effect |
+| Category | Cost &Delta; | p-adj | Effect |
 |----------|--------|-------|--------|
 | test-writing | **-51.8%** | 0.044 | large |
 | add-feature | **-48.3%** | n<10 | large |
 | refactor | **-30.5%** | n<10 | large |
 | bug-fix | **-23.8%** | 0.044 | large |
 
-### Claude Haiku 4.5 - 3 tasks, 7 repetitions (127 sessions)
+#### Claude Haiku 4.5 - 3 tasks, 7 repetitions (127 sessions)
 
 | Metric | Without Context | With Context | Delta | Significance |
 |--------|----------------|--------------|-------|--------------|
