@@ -1,5 +1,6 @@
-import { readFile, glob } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import fg from "fast-glob";
 import type { EvaluationCriterion } from "../types.js";
 
 /**
@@ -26,7 +27,8 @@ export async function evaluate(
     const regex = new RegExp(pattern, "s");
     const matchedFiles: string[] = [];
 
-    for await (const file of glob(globPattern, { cwd: workDir })) {
+    const files = await fg(globPattern, { cwd: workDir });
+    for (const file of files) {
       const absPath = join(workDir, file);
       try {
         const content = await readFile(absPath, "utf-8");
