@@ -1,8 +1,13 @@
-# clarte-benchmark
+<h1 align="center">clarte-benchmark</h1>
+<p align="center"><em>Paired A/B benchmark suite for <a href="https://github.com/michaelabrt/clarte">Clart&eacute;</a></em></p>
+<p align="center">
+  <a href="https://github.com/michaelabrt/clarte-benchmark/actions/workflows/ci.yml"><img src="https://github.com/michaelabrt/clarte-benchmark/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.x-blue" alt="TypeScript"></a>
+</p>
 
-Paired A/B benchmark suite for [Clart&eacute;](https://github.com/michaelabrt/clarte) - measures how dependency-graph intelligence (graph analysis, BM25F prompt targeting, pre-flight agent, fail-fast hooks) affects AI coding agent cost, speed and correctness.
+Measures how dependency-graph intelligence (graph analysis, BM25F prompt targeting, pre-flight agent, fail-fast hooks) affects AI coding agent cost, speed and correctness.
 
-Runs identical coding tasks across multiple conditions, then compares cost, speed, token usage, tool calls and correctness with proper statistical testing.
+> **58% lower cost** on fixture benchmarks (Sonnet 4.6, p<0.001) · **5/5 real-world tasks completed** vs 3/5 without Clart&eacute; · **700+ controlled sessions** with statistical testing
 
 ## Results
 
@@ -37,7 +42,8 @@ Controlled benchmarks isolating context files alone (no hooks, no pre-flight). S
 
 Aggregate statistics are from the 6-task batch (90 sessions) which was run as a single report with full statistical testing. The 3 ecommerce tasks were run in a separate batch and are included in the per-task breakdown below.
 
-#### Per-task breakdown
+<details open>
+<summary><strong>Per-task breakdown</strong></summary>
 
 | Task | Repo | Difficulty | Cost &Delta; | Turns (base &rarr; treat) |
 |------|------|-----------|--------|----------------------|
@@ -53,7 +59,10 @@ Aggregate statistics are from the 6-task batch (90 sessions) which was run as a 
 
 8 of 9 tasks show cost reduction with context. The effect is largest on tasks requiring broad codebase exploration (test-date-utils, add-product-search) and smallest on tasks where the fix location is quickly discoverable (fix-task-transition). The one outlier (test-payment-service, +7.6%) is a test-writing task on a small codebase where the agent finds the target file quickly regardless of context.
 
-#### By category
+</details>
+
+<details open>
+<summary><strong>By category</strong></summary>
 
 | Category | Cost &Delta; | p-adj | Effect |
 |----------|--------|-------|--------|
@@ -62,7 +71,10 @@ Aggregate statistics are from the 6-task batch (90 sessions) which was run as a 
 | refactor | **-30.5%** | n<10 | large |
 | bug-fix | **-23.8%** | 0.044 | large |
 
-#### Claude Haiku 4.5 - 3 tasks, 7 repetitions (127 sessions)
+</details>
+
+<details>
+<summary><strong>Claude Haiku 4.5 - 3 tasks, 7 repetitions (127 sessions)</strong></summary>
 
 | Metric | Without Context | With Context | Delta | Significance |
 |--------|----------------|--------------|-------|--------------|
@@ -71,6 +83,8 @@ Aggregate statistics are from the 6-task batch (90 sessions) which was run as a 
 | Cost (median) | $0.35 | **$0.29** | -15% | n.s. |
 
 The effect holds across model tiers. Sonnet shows larger absolute savings because its higher per-token cost ($3/$15 vs $1/$5) amplifies the token reduction.
+
+</details>
 
 Full reports with session-level data are in `results/`.
 
@@ -99,7 +113,8 @@ For each task, the harness:
 
 Each combination is repeated multiple times (default: 7) with randomized condition ordering to eliminate temporal bias. Optional warmup reps can be discarded. Results are aggregated with median and BCa bootstrap confidence intervals, and deltas are tested for statistical significance.
 
-## Conditions
+<details open>
+<summary><strong>Conditions</strong></summary>
 
 Each task runs under one or more experimental conditions to isolate what drives performance differences:
 
@@ -116,26 +131,7 @@ Each task runs under one or more experimental conditions to isolate what drives 
 
 The placebo and adversarial conditions test whether improvements come from the actual content of the context file or just from having extra text in the prompt.
 
-## Tasks
-
-| Task | Repo | Category | Difficulty | What It Tests |
-|------|------|----------|------------|---------------|
-| `bug-fix-retry` | medium-ts-api | bug-fix | medium | Find and fix an off-by-one in exponential backoff retry logic |
-| `add-pagination` | medium-ts-api | add-feature | medium | Add cursor-based pagination to the users resource |
-| `add-request-timeout` | medium-ts-api | add-feature | medium | Add configurable request timeout with error type |
-| `multi-file-error-refactor` | medium-ts-api | refactor | hard | Centralize scattered error handling across multiple files |
-| `add-request-batching` | medium-ts-api | add-feature | hard | Add concurrent request batching with error handling |
-| `test-posts-resource` | medium-ts-api | test-writing | medium | Write tests for an untested API resource module |
-| `fix-relative-time` | large-ts-project | bug-fix | medium | Fix off-by-one in date utility at day boundaries |
-| `fix-task-transition` | large-ts-project | bug-fix | medium | Fix task service status transition validation |
-| `test-notification-service` | large-ts-project | test-writing | medium | Write tests for the notification service |
-| `test-date-utils` | large-ts-project | test-writing | easy | Write tests for the date utility module |
-| `test-disabled-colors` | picocolors | test-writing | medium | Test the `createColors(false)` disabled code path |
-| `test-tty-detection` | picocolors | test-writing | medium | Test TTY-based color detection (gap in existing test suite) |
-
-Each task has both a **detailed** variant (names files, functions, symptoms) and an **opaque** variant (deliberately vague; the agent must explore to find where to work). Use `--prompt-style detailed` or `--prompt-style opaque` to filter. Total: 24 tasks (12 detailed + 12 opaque).
-
-Each task has multiple evaluators (file existence, content matching, test execution, test count, function behavior, typecheck) to prevent false positives.
+</details>
 
 ## Setup
 
@@ -189,7 +185,8 @@ npm run bench:compare -- results/benchmark-v1.0.0-2026-02-15.json results/benchm
 npm run bench -- --resume
 ```
 
-### Options
+<details>
+<summary><strong>Options</strong></summary>
 
 ```
 --dry-run             Estimate costs without making API calls
@@ -209,7 +206,34 @@ npm run bench -- --resume
 -v, --verbose         Verbose output
 ```
 
-## Metrics
+</details>
+
+<details>
+<summary><strong>Tasks</strong></summary>
+
+| Task | Repo | Category | Difficulty | What It Tests |
+|------|------|----------|------------|---------------|
+| `bug-fix-retry` | medium-ts-api | bug-fix | medium | Find and fix an off-by-one in exponential backoff retry logic |
+| `add-pagination` | medium-ts-api | add-feature | medium | Add cursor-based pagination to the users resource |
+| `add-request-timeout` | medium-ts-api | add-feature | medium | Add configurable request timeout with error type |
+| `multi-file-error-refactor` | medium-ts-api | refactor | hard | Centralize scattered error handling across multiple files |
+| `add-request-batching` | medium-ts-api | add-feature | hard | Add concurrent request batching with error handling |
+| `test-posts-resource` | medium-ts-api | test-writing | medium | Write tests for an untested API resource module |
+| `fix-relative-time` | large-ts-project | bug-fix | medium | Fix off-by-one in date utility at day boundaries |
+| `fix-task-transition` | large-ts-project | bug-fix | medium | Fix task service status transition validation |
+| `test-notification-service` | large-ts-project | test-writing | medium | Write tests for the notification service |
+| `test-date-utils` | large-ts-project | test-writing | easy | Write tests for the date utility module |
+| `test-disabled-colors` | picocolors | test-writing | medium | Test the `createColors(false)` disabled code path |
+| `test-tty-detection` | picocolors | test-writing | medium | Test TTY-based color detection (gap in existing test suite) |
+
+Each task has both a **detailed** variant (names files, functions, symptoms) and an **opaque** variant (deliberately vague; the agent must explore to find where to work). Use `--prompt-style detailed` or `--prompt-style opaque` to filter. Total: 24 tasks (12 detailed + 12 opaque).
+
+Each task has multiple evaluators (file existence, content matching, test execution, test count, function behavior, typecheck) to prevent false positives.
+
+</details>
+
+<details>
+<summary><strong>Metrics</strong></summary>
 
 | Metric | Description |
 |--------|-------------|
@@ -228,16 +252,10 @@ npm run bench -- --resume
 | **Pass rate** | Percentage of runs that pass all evaluators |
 | **Score** | Partial credit (0.0-1.0) based on fraction of evaluators passed |
 
-## Reports
+</details>
 
-Reports are saved to `results/` as versioned files:
-
-- `benchmark-v{clarteVersion}-{date}.json` -- Full machine-readable data
-- `benchmark-v{clarteVersion}-{date}.md` -- Human-readable markdown with tables
-
-Each report includes system metadata (Node version, OS, CPU, memory), the Clart&eacute; version and git SHA, confidence intervals, p-values and effect sizes for all comparisons. Results are stratified by difficulty and category when multiple strata exist.
-
-## Evaluators
+<details>
+<summary><strong>Evaluators and statistical methods</strong></summary>
 
 | Type | Description |
 |------|-------------|
@@ -250,8 +268,14 @@ Each report includes system metadata (Node version, OS, CPU, memory), the Clart&
 | `diff-check` | Verify expected files were modified via `git diff` |
 | `coverage-minimum` | Validate test coverage meets a minimum threshold |
 
-<details>
-<summary><strong>Statistical Methods</strong></summary>
+Reports are saved to `results/` as versioned files:
+
+- `benchmark-v{clarteVersion}-{date}.json` - Full machine-readable data
+- `benchmark-v{clarteVersion}-{date}.md` - Human-readable markdown with tables
+
+Each report includes system metadata (Node version, OS, CPU, memory), the Clart&eacute; version and git SHA, confidence intervals, p-values and effect sizes for all comparisons. Results are stratified by difficulty and category when multiple strata exist.
+
+#### Statistical methods
 
 | Method | Purpose |
 |--------|---------|
