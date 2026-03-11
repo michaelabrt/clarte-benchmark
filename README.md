@@ -2,7 +2,7 @@
 <p align="center"><em>Paired A/B benchmark suite for <a href="https://github.com/michaelabrt/clarte">Clart&eacute;</a></em></p>
 <p align="center">
   <a href="https://github.com/michaelabrt/clarte-benchmark/actions/workflows/ci.yml"><img src="https://github.com/michaelabrt/clarte-benchmark/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.x-blue" alt="TypeScript"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.9-blue" alt="TypeScript"></a>
 </p>
 
 Measures how dependency-graph intelligence (graph analysis, BM25F prompt targeting, pre-flight agent, fail-fast hooks) affects AI coding agent cost, speed and correctness.
