@@ -7,7 +7,7 @@
 
 Measures how dependency-graph intelligence (graph analysis, BM25F prompt targeting, pre-flight agent, fail-fast hooks) affects AI coding agent cost, speed and correctness.
 
-> **58% lower cost** on fixture benchmarks (Sonnet 4.6, p<0.001) · **5/5 real-world tasks completed** vs 3/5 without Clart&eacute; · **700+ controlled sessions** with statistical testing
+> **5/5 real-world tasks completed** vs 3/5 without Clart&eacute; · **28-66% fewer turns** on shared completions · **700+ controlled sessions** with statistical testing
 
 ## Results
 
@@ -29,7 +29,9 @@ Clart&eacute; completed 5 of 5. Without it, the agent completed 3 of 5 within th
 
 ### Fixture benchmarks
 
-Controlled benchmarks isolating context files alone (no hooks, no pre-flight). Same tasks, same model, randomized condition ordering. Statistical testing with Wilcoxon signed-rank, bootstrap CIs, Benjamini-Hochberg FDR correction and Cliff's delta effect sizes.
+These benchmarks tested the **v0 approach**: a static context file injected into the system prompt, with no hooks or pre-flight targeting. This isolates the effect of graph-derived information alone. The current system (v1, with pre-flight) supersedes this and does not show the pass rate drop below.
+
+Same tasks, same model, randomized condition ordering. Statistical testing with Wilcoxon signed-rank, bootstrap CIs, Benjamini-Hochberg FDR correction and Cliff's delta effect sizes.
 
 #### Claude Sonnet 4.6 - 9 opaque tasks, 3 conditions, 5 repetitions (135 sessions)
 
@@ -116,20 +118,16 @@ Each combination is repeated multiple times (default: 7) with randomized conditi
 <details open>
 <summary><strong>Conditions</strong></summary>
 
-Each task runs under one or more experimental conditions to isolate what drives performance differences:
+Default runs use four conditions. Use `--all-conditions` for the full set of 48 (ablations, delivery mechanisms, MCP, hooks, framing variants and more).
 
 | Condition | What the agent gets |
 |-----------|-------------------|
 | `without-context` | Task prompt only (baseline) |
-| `with-context` | Runs `clarte --force`, injects the generated `CLAUDE.md` into the system prompt |
-| `with-diff-context` | Injects diff-mode context (`clarte --diff`) scoped to changed files |
-| `with-print-context` | Injects compact print-mode output (`clarte print`) |
-| `placebo-random` | Injects a random, irrelevant context file (controls for prompt length effects) |
-| `placebo-minimal` | Injects a minimal stub context file (controls for structural priming) |
-| `stale-context` | Injects a Clart&eacute; context generated from an older commit |
-| `misleading-context` | Injects a context file from a different project entirely |
+| `with-context` | Runs `clarte`, injects the generated context into the system prompt |
+| `with-brief-context` | Injects a compact variant of the context file |
+| `placebo-minimal` | Injects a minimal stub (language + test framework only, no analysis) |
 
-The placebo and adversarial conditions test whether improvements come from the actual content of the context file or just from having extra text in the prompt.
+The placebo condition tests whether improvements come from graph analysis or just from having extra text in the prompt. Additional conditions (placebo-random, stale-context, misleading-context, ablation-*, delivery-*, mcp-*, etc.) are available for targeted experiments.
 
 </details>
 
@@ -199,7 +197,7 @@ npm run bench -- --resume
 --seed <n>            Random seed for run order (default: random)
 --max-turns <n>       Max turns per task (default: 25)
 --max-tokens <n>      Max output tokens per turn (default: 4096)
---model <m>           Model ID (default: claude-sonnet-4-5-20250929)
+--model <m>           Model ID (default: claude-sonnet-4-6)
 --output-dir <d>      Output directory (default: results/)
 --resume              Resume from last checkpoint
 --list-tasks          List all available tasks and exit
@@ -211,22 +209,35 @@ npm run bench -- --resume
 <details>
 <summary><strong>Tasks</strong></summary>
 
+7 repos (5 local fixtures, 2 pinned open-source). Each task has a **detailed** variant (names files, functions, symptoms) and an **opaque** variant (the agent must explore). Use `--prompt-style` to filter.
+
 | Task | Repo | Category | Difficulty | What It Tests |
 |------|------|----------|------------|---------------|
-| `bug-fix-retry` | medium-ts-api | bug-fix | medium | Find and fix an off-by-one in exponential backoff retry logic |
-| `add-pagination` | medium-ts-api | add-feature | medium | Add cursor-based pagination to the users resource |
-| `add-request-timeout` | medium-ts-api | add-feature | medium | Add configurable request timeout with error type |
-| `multi-file-error-refactor` | medium-ts-api | refactor | hard | Centralize scattered error handling across multiple files |
-| `add-request-batching` | medium-ts-api | add-feature | hard | Add concurrent request batching with error handling |
-| `test-posts-resource` | medium-ts-api | test-writing | medium | Write tests for an untested API resource module |
-| `fix-relative-time` | large-ts-project | bug-fix | medium | Fix off-by-one in date utility at day boundaries |
-| `fix-task-transition` | large-ts-project | bug-fix | medium | Fix task service status transition validation |
-| `test-notification-service` | large-ts-project | test-writing | medium | Write tests for the notification service |
-| `test-date-utils` | large-ts-project | test-writing | easy | Write tests for the date utility module |
-| `test-disabled-colors` | picocolors | test-writing | medium | Test the `createColors(false)` disabled code path |
-| `test-tty-detection` | picocolors | test-writing | medium | Test TTY-based color detection (gap in existing test suite) |
+| `bug-fix-retry` | medium-ts-api | bug-fix | medium | Off-by-one in exponential backoff retry logic |
+| `add-pagination` | medium-ts-api | add-feature | medium | Cursor-based pagination for users resource |
+| `add-request-timeout` | medium-ts-api | add-feature | medium | Configurable request timeout with error type |
+| `multi-file-error-refactor` | medium-ts-api | refactor | hard | Centralize scattered error handling |
+| `add-request-batching` | medium-ts-api | add-feature | hard | Concurrent request batching with error handling |
+| `test-posts-resource` | medium-ts-api | test-writing | medium | Tests for untested API resource module |
+| `fix-relative-time` | large-ts-project | bug-fix | medium | Off-by-one in date utility at day boundaries |
+| `fix-task-transition` | large-ts-project | bug-fix | medium | Task service status transition validation |
+| `test-notification-service` | large-ts-project | test-writing | medium | Tests for notification service |
+| `test-date-utils` | large-ts-project | test-writing | easy | Tests for date utility module |
+| `fix-order-tax` | ecommerce-api | bug-fix | medium | Tax calculated on subtotal instead of discounted amount |
+| `test-payment-service` | ecommerce-api | test-writing | medium | Tests for payment service |
+| `add-product-search` | ecommerce-api | add-feature | medium | Full-text search for product service |
+| `add-order-history` | ecommerce-api | add-feature | hard | Order history tracking with status transitions |
+| `test-middleware-validation` | ecommerce-api | test-writing | easy | Tests for validation middleware |
+| `add-inventory-check` | ecommerce-api | add-feature | hard | Inventory checking in order creation flow |
+| `fix-auth-validation` | nestjs-api | bug-fix | medium | Bearer token validation logic |
+| `fix-user-not-found` | nestjs-api | bug-fix | easy | Missing NotFoundError for absent users |
+| `add-user-search` | nestjs-api | add-feature | medium | Search method for UsersService |
+| `add-semver-validator` | zod | add-feature | medium | `.semver()` string format validator |
+| `cancel-refund` | ecommerce-api-quality | quality | medium | Auto-refund payments on order cancellation |
+| `fix-tax-quality` | ecommerce-api-quality | quality | medium | Tax calculation bug with hidden behavioral tests |
+| `bulk-discount` | ecommerce-api-quality | quality | medium | Bulk quantity discount (10% for 5+ items) |
 
-Each task has both a **detailed** variant (names files, functions, symptoms) and an **opaque** variant (deliberately vague; the agent must explore to find where to work). Use `--prompt-style detailed` or `--prompt-style opaque` to filter. Total: 24 tasks (12 detailed + 12 opaque).
+Default runs use 9 core task pairs (18 tasks) covering all repos, categories and difficulties. Use `--all-tasks` for the full set.
 
 Each task has multiple evaluators (file existence, content matching, test execution, test count, function behavior, typecheck) to prevent false positives.
 
@@ -291,6 +302,6 @@ Each report includes system metadata (Node version, OS, CPU, memory), the Clart&
 ## Development
 
 ```bash
-npm test          # Unit tests (272 tests)
+npm test          # Unit tests
 npm run typecheck # Type checking
 ```
