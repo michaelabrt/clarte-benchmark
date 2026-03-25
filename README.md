@@ -9,7 +9,7 @@ Paired A/B harness that measures how [Clart&eacute;](https://github.com/michaela
 
 Built with TypeScript, the Anthropic SDK and Vitest. Runs against Claude Sonnet 4.6 and Haiku 4.5.
 
-> **5/5 real-world tasks completed** vs 3/5 without Clart&eacute; · **28-66% fewer turns** on shared completions · **700+ controlled sessions**
+> **5/5 real-world tasks completed** vs 3/5 without Clart&eacute; · **28-66% fewer turns** on shared completions · **700+ controlled sessions** · **32 experiments, 7 studies**
 
 ## Background
 
@@ -36,6 +36,8 @@ Real bug fixes in open-source repos. Opaque prompts, Claude Sonnet, `claude -p`:
 | URL fragment stripping | Hono | $0.34 avg | **$0.28 avg (-17%)** | 8+8 |
 
 Clart&eacute; completed 5/5. Without it, the agent completed 3/5 within the same budget.
+
+These are the controlled, reproducible runs. The development process included hundreds of additional sessions across more tasks and repos, iterating on parameters and approaches. The [32 experiment writeups](https://github.com/michaelabrt/clarte/tree/main/docs/experiments) and [7 studies](https://github.com/michaelabrt/clarte/tree/main/docs/studies) document the full research arc, from content injection failures through the placebo discovery to pre-flight targeting.
 
 ### Fixture benchmarks (v0, context file only)
 
