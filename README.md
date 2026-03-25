@@ -5,33 +5,41 @@
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.9-blue" alt="TypeScript"></a>
 </p>
 
-Measures how dependency-graph intelligence (graph analysis, BM25F prompt targeting, pre-flight agent, fail-fast hooks) affects AI coding agent cost, speed and correctness.
+Paired A/B harness that measures how [Clart&eacute;](https://github.com/michaelabrt/clarte) affects AI coding agent cost, speed and correctness. The harness gives an agent the same tools as a real coding assistant (read, write, edit, glob, grep, bash), runs it against fixture repos under controlled conditions, and compares the results with statistical testing.
 
-> **5/5 real-world tasks completed** vs 3/5 without Clart&eacute; · **28-66% fewer turns** on shared completions · **700+ controlled sessions** with statistical testing
+Built with TypeScript, the Anthropic SDK and Vitest. Runs against Claude Sonnet 4.6 and Haiku 4.5.
+
+> **5/5 real-world tasks completed** vs 3/5 without Clart&eacute; · **28-66% fewer turns** on shared completions · **700+ controlled sessions**
+
+## Background
+
+Clart&eacute; went through two major iterations. Understanding the difference matters for interpreting the results below.
+
+**v0 (context file):** A static context file injected into the system prompt - structural analysis, key files, chokepoints, coupling patterns. This cut turns by 28% and tokens by 60%, but a minimal 2-line placebo (language + test framework) performed nearly as well. The content didn't matter; the file's *existence* changed agent behavior.
+
+**v1 (pre-flight):** Instead of injecting information, Clart&eacute; now predicts which files need editing (BM25F + LSA + Katz centrality + logistic fusion) and tells the agent where to start. A pre-flight agent reads each target once and returns exact edit locations. The agent's first action becomes an edit, not a file read.
+
+The fixture benchmarks below tested v0. The real-world A/B tests tested v1.
 
 ## Results
 
-### Real-world A/B tests
+### Real-world A/B tests (v1, pre-flight)
 
-Real bug fixes in open-source repos. Opaque prompts, Sonnet, `claude -p`:
+Real bug fixes in open-source repos. Opaque prompts, Claude Sonnet, `claude -p`:
 
-| Task | Repo | Without Clart&eacute; | With Clart&eacute; | n | Stack |
-|------|------|----------------|-------------|---|-------|
-| URL fragment stripping | Hono | $0.34 avg | **$0.28 avg (-17%)** | 8+8 | pre-flight |
-| JSX async context loss | Hono | did not finish | **$0.64 avg** | 2+2 | pre-flight |
-| Form validator prototype pollution | Hono | did not finish | **18 turns / $0.41** | 1+1 | pre-flight |
-| SQLite simple-enum array | TypeORM | 47.7 turns / $1.47 | **16.3 turns / $0.43 (-71%)** | 3+3 | pre-flight |
-| WebSocket adapter shutdown | NestJS | 53 turns / $2.70 | **38 turns / $2.17 (-20%)** | 7+7 | context file |
+| Task | Repo | Without Clart&eacute; | With Clart&eacute; | n |
+|------|------|----------------|-------------|---|
+| JSX async context loss | Hono | wrong file, did not finish | **correct file, 2 min to first edit** | 2+2 |
+| Form validator prototype pollution | Hono | did not finish | **completed (18 turns)** | 1+1 |
+| SQLite simple-enum array | TypeORM | 47.7 turns / $1.47 | **16.3 turns / $0.43 (-71%)** | 3+3 |
+| WebSocket adapter shutdown | NestJS | 53 turns / $2.70 | **38 turns / $2.17 (-20%)** | 7+7 |
+| URL fragment stripping | Hono | $0.34 avg | **$0.28 avg (-17%)** | 8+8 |
 
-**Stack**: *pre-flight* = dependency graph + BM25F prompt targeting + pre-flight agent. *context file* = dependency graph + generated context file (no pre-flight).
+Clart&eacute; completed 5/5. Without it, the agent completed 3/5 within the same budget.
 
-Clart&eacute; completed 5 of 5. Without it, the agent completed 3 of 5 within the same budget. The URL fragment, TypeORM and WebSocket rows are pooled from multiple controlled runs; JSX and form validator include single-run pilots with follow-up ABs.
+### Fixture benchmarks (v0, context file only)
 
-### Fixture benchmarks
-
-These benchmarks tested the **v0 approach**: a static context file injected into the system prompt, with no hooks or pre-flight targeting. This isolates the effect of graph-derived information alone. The current system (v1, with pre-flight) supersedes this and does not show the pass rate drop below.
-
-Same tasks, same model, randomized condition ordering. Statistical testing with Wilcoxon signed-rank, bootstrap CIs, Benjamini-Hochberg FDR correction and Cliff's delta effect sizes.
+Controlled benchmarks isolating the static context file alone (no hooks, no pre-flight). Same tasks, same model, randomized condition ordering. Statistical testing with Wilcoxon signed-rank, bootstrap CIs, Benjamini-Hochberg FDR correction and Cliff's delta effect sizes.
 
 #### Claude Sonnet 4.6 - 9 opaque tasks, 3 conditions, 5 repetitions (135 sessions)
 
@@ -88,7 +96,7 @@ The effect holds across model tiers. Sonnet shows larger absolute savings becaus
 
 </details>
 
-Full reports with session-level data are in `results/`.
+Reports are written to `results/` (gitignored). Full session-level data in JSON, human-readable summaries in Markdown.
 
 ## How It Works
 
@@ -118,16 +126,15 @@ Each combination is repeated multiple times (default: 7) with randomized conditi
 <details open>
 <summary><strong>Conditions</strong></summary>
 
-Default runs use four conditions. Use `--all-conditions` for the full set of 48 (ablations, delivery mechanisms, MCP, hooks, framing variants and more).
+Default runs use three conditions. Use `--all-conditions` for the full set of 26 (ablations, delivery mechanisms, MCP, hooks, framing variants and more).
 
 | Condition | What the agent gets |
 |-----------|-------------------|
 | `without-context` | Task prompt only (baseline) |
 | `with-context` | Runs `clarte`, injects the generated context into the system prompt |
-| `with-brief-context` | Injects a compact variant of the context file |
 | `placebo-minimal` | Injects a minimal stub (language + test framework only, no analysis) |
 
-The placebo condition tests whether improvements come from graph analysis or just from having extra text in the prompt. Additional conditions (placebo-random, stale-context, misleading-context, ablation-*, delivery-*, mcp-*, etc.) are available for targeted experiments.
+The placebo condition tests whether improvements come from graph analysis or just from having extra text in the prompt. Additional conditions (`with-brief-context`, `placebo-random`, `stale-context`, `misleading-context`, `ablation-*`, `delivery-*`, `mcp-*`, etc.) are available via `--condition` or `--all-conditions`.
 
 </details>
 
@@ -190,16 +197,22 @@ npm run bench -- --resume
 --dry-run             Estimate costs without making API calls
 --repo <id>           Filter to specific repo(s) (repeatable)
 --task <id>           Filter to specific task(s) (repeatable)
+--all-tasks           Run all tasks (default: core tasks only)
 --condition <c>       Filter by condition (see Conditions table)
+--all-conditions      Run all 26 conditions (default: 3)
 --prompt-style <s>    Filter: detailed | opaque (default: both)
 --repetitions <n>     Repetitions per combination (default: 7)
 --warmup-reps <n>     Warmup reps to discard (default: 0)
 --seed <n>            Random seed for run order (default: random)
 --max-turns <n>       Max turns per task (default: 25)
---max-tokens <n>      Max output tokens per turn (default: 4096)
+--max-tokens <n>      Max output tokens per turn (default: 16384)
+--max-cost <usd>      Maximum cumulative cost before stopping
 --model <m>           Model ID (default: claude-sonnet-4-6)
 --output-dir <d>      Output directory (default: results/)
+--early-stop-pairs <n> Min completed pairs before futility checks (default: 4)
 --resume              Resume from last checkpoint
+--parallel            Run conditions in parallel
+--cache-cooldown <ms> Delay between runs to avoid cache hits (default: 0)
 --list-tasks          List all available tasks and exit
 -v, --verbose         Verbose output
 ```

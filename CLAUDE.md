@@ -540,12 +540,12 @@ Pricing definitions: `src/cost.ts`. Use version-pinned model IDs to avoid silent
 ## CLI Defaults
 
 - **Model**: `claude-sonnet-4-6`
-- **Tasks**: 12 core tasks (`CORE_TASKS` in `src/tasks/index.ts`), all local fixtures (2 repos). Use `--all-tasks` for the full set.
-- **Conditions**: `with-context`, `without-context`, `placebo-minimal`, `with-brief-context`. Use `--all-conditions` for all 8.
+- **Tasks**: 18 core tasks (9 pairs in `CORE_TASKS`, `src/tasks/index.ts`) across 5 repos. Use `--all-tasks` for the full set.
+- **Conditions**: `with-context`, `without-context`, `placebo-minimal`. Use `--all-conditions` for all 26.
 - **Repetitions**: 7
-- **Max turns**: 25, **Max tokens**: 8192, **Temperature**: 0
+- **Max turns**: 25, **Max tokens**: 16384, **Temperature**: 0
 
-Default run: 12 tasks × 4 conditions × 7 reps = **336 sessions** (~$197 Sonnet, ~$66 Haiku).
+Default run: 18 tasks x 3 conditions x 7 reps = **378 sessions** (~$222 Sonnet, ~$74 Haiku).
 
 ## Development
 
